@@ -31,13 +31,13 @@
 {% if niveles.consultar %}
 
       <div class="eq-stats">
-        <div class="eq-stat"><div class="eq-stat-icon ic-blue"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-monitor"/></svg></div><div><div class="eq-stat-val">{{ stats.total }}</div><div class="eq-stat-lbl">Total</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon ic-green"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-check-circle"/></svg></div><div><div class="eq-stat-val">{{ stats.activos }}</div><div class="eq-stat-lbl">Activos</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon ic-red"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></div><div><div class="eq-stat-val">{{ stats.inactivos }}</div><div class="eq-stat-lbl">Inactivos</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon ic-blue"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-laptop"/></svg></div><div><div class="eq-stat-val">{{ stats.laptops }}</div><div class="eq-stat-lbl">Laptops</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon ic-cyan"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-monitor"/></svg></div><div><div class="eq-stat-val">{{ stats.pcs }}</div><div class="eq-stat-lbl">PCs</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon ic-yellow"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-drive"/></svg></div><div><div class="eq-stat-val">{{ stats.servidores }}</div><div class="eq-stat-lbl">Servidores</div></div></div>
-        <div class="eq-stat"><div class="eq-stat-icon" class="ic-purple"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-print"/></svg></div><div><div class="eq-stat-val">{{ stats.impresoras }}</div><div class="eq-stat-lbl">Impresoras</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-blue"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-monitor"/></svg></div><div><div class="eq-stat-val" data-stat="total">{{ stats.total }}</div><div class="eq-stat-lbl">Total</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-green"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-check-circle"/></svg></div><div><div class="eq-stat-val" data-stat="activos">{{ stats.activos }}</div><div class="eq-stat-lbl">Activos</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-red"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></div><div><div class="eq-stat-val" data-stat="inactivos">{{ stats.inactivos }}</div><div class="eq-stat-lbl">Inactivos</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-blue"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-laptop"/></svg></div><div><div class="eq-stat-val" data-stat="laptops">{{ stats.laptops }}</div><div class="eq-stat-lbl">Laptops</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-cyan"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-monitor"/></svg></div><div><div class="eq-stat-val" data-stat="pcs">{{ stats.pcs }}</div><div class="eq-stat-lbl">PCs</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-yellow"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-drive"/></svg></div><div><div class="eq-stat-val" data-stat="servidores">{{ stats.servidores }}</div><div class="eq-stat-lbl">Servidores</div></div></div>
+        <div class="eq-stat"><div class="eq-stat-icon ic-purple"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-print"/></svg></div><div><div class="eq-stat-val" data-stat="impresoras">{{ stats.impresoras }}</div><div class="eq-stat-lbl">Impresoras</div></div></div>
       </div>
       <div class="eq-toolbar">
         <div class="eq-filters">
@@ -66,47 +66,7 @@
             </tr>
           </thead>
           <tbody id="equiposTbody">
-            {% for eq in equipos %}
-            <tr data-tipo="{{ eq.2 }}" data-estatus="{{ eq.7 }}">
-              <td class="td-id cell-head" data-l="ID">{{ eq.0 }}</td>
-              <td class="td-nombre cell-title" data-l="Nombre / Área">
-                <strong>{{ eq.1 }}</strong>
-                <span>{{ eq.3|default:"" }}{% if eq.3 and eq.4 %} / {% endif %}{{ eq.4|default:"" }}</span>
-              </td>
-              <td data-l="Tipo">
-                {% if eq.2 == 'Laptop' %}<span class="tbadge tb-laptop">Laptop</span>
-                {% elif eq.2 == 'PC' %}<span class="tbadge tb-pc">PC</span>
-                {% elif eq.2 == 'Servidor' %}<span class="tbadge tb-servidor">Servidor</span>
-                {% elif eq.2 == 'Impresora' %}<span class="tbadge tb-impresora">Impresora</span>
-                {% else %}<span class="tbadge">{{ eq.2 }}</span>{% endif %}
-              </td>
-              <td data-l="Marca / Modelo">{{ eq.3|default:"—" }} / {{ eq.4|default:"—" }}</td>
-              <td class="td-serie" data-l="No. Serie">{{ eq.5|default:"—" }}</td>
-              <td data-l="Usuario Asignado">
-                {% if eq.6 %}{{ eq.6 }}
-                {% elif eq.2 == 'Impresora' or eq.2 == 'Servidor' %}T.I
-                {% else %}Sin asignar{% endif %}
-              </td>
-              <td class="cell-status" data-l="Estatus">
-                {% if eq.7 == 'ACT' %}<span class="ebadge eb-act">ACTIVO</span>
-                {% else %}<span class="ebadge eb-ina">INACTIVO</span>{% endif %}
-              </td>
-              <td class="cell-actions" data-l="Acciones"><div class="actions">
-                <button onclick="verEquipo('{{ eq.0 }}')" class="ab ab-view" aria-label="Ver detalle" title="Ver detalle"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-search"/></svg></button>
-                {% if niveles.modificar %}
-                <button onclick="editarEquipo('{{ eq.0 }}')" class="ab ab-edit" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
-                {% else %}
-                <button type="button" class="ab ab-edit btn-bloqueado" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
-                {% endif %}
-              </div></td>
-            </tr>
-            {% empty %}
-            <tr>
-              <td colspan="8" class="sin-datos">
-                No hay equipos registrados. Da de alta el primero con <strong><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</strong>.
-              </td>
-            </tr>
-            {% endfor %}
+            {% include "equipos/_filas.html" %}
           </tbody>
         </table>
   </div>
@@ -238,8 +198,8 @@
             <div class="m-field">
               <label>RAM <span class="req">*</span></label>
               <div class="suffix-wrap" id="wrapRam">
-                <input type="text" id="fRamNum" placeholder="8" maxlength="2"
-                       inputmode="numeric" oninput="soloNumeros(this,5);syncRam()">
+                <input type="text" id="fRamNum" placeholder="8" maxlength="4"
+                       inputmode="numeric" oninput="soloNumeros(this,4);syncRam()">
                 <span class="input-suffix">GB</span>
               </div>
               <input type="hidden" name="ram" id="fRam">
@@ -251,8 +211,8 @@
                        inputmode="numeric" oninput="soloNumeros(this,6);syncAlm()">
                 <span class="input-suffix">GB</span>
               </div>
-              <input type="hidden" name="almacenamiento" id="fAlm">
             </div>
+            <input type="hidden" name="almacenamiento" id="fAlm">
             <div class="m-field" id="wrapAlmTipoField">
               <label>Tipo Almacenamiento <span class="req">*</span></label>
               <div class="csel" id="cselAlmTipo">
@@ -325,38 +285,29 @@
           <div class="m-grid">
             <div class="m-field">
               <label>Usuario Asignado</label>
-              <input type="text" name="usuario_asignado" placeholder="GABRIEL ..." maxlength="200">
-            </div>
-            <div class="m-field">
-              <label>Área Asignada</label>
-              <div class="csel" id="cselArea">
-                <div class="csel-trigger" onclick="toggleCsel('cselArea')">
-                  <span class="csel-val csel-placeholder">— Selecciona —</span>
+              <div class="csel" id="cselUsuario">
+                <div class="csel-trigger" onclick="toggleCsel('cselUsuario')">
+                  <span class="csel-val csel-placeholder">— Sin asignar —</span>
                   <span class="csel-arrow"></span>
                 </div>
                 <div class="csel-dropdown">
-                  <div class="csel-option placeholder-opt" data-value="">— Selecciona —</div>
-                  <div class="csel-option" data-value="T.I">T.I</div>
-                  <div class="csel-option" data-value="SUPERVISORES">SUPERVISORES</div>
-                  <div class="csel-option" data-value="MECANICOS">MECANICOS</div>
-                  <div class="csel-option" data-value="S.S.P.A">S.S.P.A</div>
-                  <div class="csel-option" data-value="CALIDAD">CALIDAD</div>
-                  <div class="csel-option" data-value="PROGRAMACION">PROGRAMACION</div>
-                  <div class="csel-option" data-value="TELEMETRIA">TELEMETRIA</div>
-                  <div class="csel-option" data-value="COORDINACION">COORDINACION</div>
-                  <div class="csel-option" data-value="ELECTRICOS">ELECTRICOS</div>
-                  <div class="csel-option" data-value="ALMACEN">ALMACEN</div>
-                  <div class="csel-option" data-value="MONITOREO">MONITOREO</div>
-                  <div class="csel-option" data-value="ADMINISTRACION">ADMINISTRACION</div>
-                  <div class="csel-option" data-value="OBRA MECANICA">OBRA MECANICA</div>
-                  <div class="csel-option" data-value="CONTABILIDAD">CONTABILIDAD</div>
+                  <div class="csel-option placeholder-opt" data-value="" data-nombre="" data-area="">— Sin asignar —</div>
+                  {% for u in usuarios %}
+                  <div class="csel-option" data-value="{{ u.id_usuario }}" data-nombre="{{ u.nombre_completo }}" data-area="{{ u.area }}">{{ u.nombre_completo }}{% if u.inactivo %} (inactivo){% endif %}</div>
+                  {% endfor %}
                 </div>
-                <input type="hidden" name="area_asignada" id="fAreaAsignada">
+                <input type="hidden" name="fk_usuario_asignado" id="fFkUsuario">
+                <input type="hidden" name="usuario_asignado" id="fUsuarioAsignado">
               </div>
             </div>
             <div class="m-field">
+              <label>Área Asignada</label>
+              <input type="text" name="area_asignada" id="fAreaAsignada"
+                     placeholder="Se toma del usuario" readonly disabled>
+            </div>
+            <div class="m-field">
               <label>Fecha de Asignación</label>
-              <input type="datetime-local" name="fecha_asignacion" id="fFechaAsignacion">
+              <input type="datetime-local" name="fecha_asignacion" id="fFechaAsignacion" disabled>
             </div>
           </div>
         </div>
@@ -390,7 +341,29 @@
   initCsel('cselBateria', val=>{ actualizarBateria(val); });
   initCsel('cselAlmTipo',  ()=>{ syncAlm(); });
   initCsel('cselAlmTipo2', ()=>{ syncAlm(); });
-  initCsel('cselArea', null);
+  initCsel('cselUsuario', ()=>{ aplicarAsignacion(); });
+  function ahoraLocal(){
+    const d = new Date();
+    d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
+    return d.toISOString().slice(0,16);
+  }
+  function yaRegistrado(campo, valor){
+    const actual = document.getElementById('fIdEquipo').value;
+    const buscado = valor.toUpperCase();
+    return Array.from(document.querySelectorAll('#equiposTbody tr[data-id]')).some(fila =>
+      fila.dataset.id !== actual && (fila.dataset[campo]||'').toUpperCase() === buscado);
+  }
+  function aplicarAsignacion(){
+    const id     = document.getElementById('fFkUsuario').value;
+    const opcion = document.querySelector('#cselUsuario .csel-option.selected');
+    const area   = document.getElementById('fAreaAsignada');
+    const fecha  = document.getElementById('fFechaAsignacion');
+    area.value    = id && opcion ? (opcion.dataset.area || '') : '';
+    area.disabled = !id;
+    fecha.disabled = !id;
+    if(!id) fecha.value = '';
+    else if(!fecha.value) fecha.value = ahoraLocal();
+  }
   function _llenarCampos(d){
     const form = document.getElementById('equipoForm');
     document.getElementById('fIdEquipo').value = d.id_equipo;
@@ -429,72 +402,55 @@
     }
     document.getElementById('fSO').value     = d.sistema_operativo;
     document.getElementById('fOffice').value = d.version_office;
-    form.querySelector('[name=usuario_asignado]').value   = d.usuario_asignado;
-    if(d.area_asignada) setCsel('cselArea', d.area_asignada, 'fAreaAsignada');
+    if(d.fk_usuario_asignado) setCsel('cselUsuario', d.fk_usuario_asignado);
     document.getElementById('fFechaAsignacion').value = d.fecha_asignacion || '';
+    aplicarAsignacion();
     form.querySelector('[name=observacion_equipo]').value = d.observacion_equipo;
     form.querySelector('[name=nota_equipo]').value        = d.nota_equipo;
   }
+  function cargarEquipo(id){
+    return fetch(`/equipos/datos/${id}/`).then(r=>{
+      if(!r.ok) throw new Error('No se pudo cargar el equipo');
+      return r.json();
+    });
+  }
+  /* El llenado va como callback alLlegar: abrirModalConDatos toma la huella
+     del formulario justo despues, ya con los datos puestos. Con un .then()
+     externo la huella salia del formulario vacio y cerrar sin tocar nada
+     avisaba de cambios sin guardar. */
   function editarEquipo(id){
-    abrirModalConDatos('modalOverlay',
-      fetch(`/equipos/datos/${id}/`).then(r=>{ if(!r.ok) throw new Error(); return r.json(); }))
-      .then(d=>{
-        if(!d) return;
-        document.getElementById('equipoForm').action = `/equipos/actualizar/${id}/`;
-        document.querySelector('.modal-header h2').textContent = `Editar Equipo — ${d.nombre_equipo}`;
-        document.querySelector('.btn-save').textContent = 'Guardar Cambios';
-        _llenarCampos(d);
-      });
+    abrirModalConDatos('modalOverlay', cargarEquipo(id), d=>{
+      document.getElementById('equipoForm').action = `/equipos/actualizar/${id}/`;
+      document.querySelector('.modal-header h2').textContent = `Editar Equipo — ${d.nombre_equipo}`;
+      document.querySelector('.btn-save').textContent = 'Guardar Cambios';
+      _llenarCampos(d);
+    });
   }
   function verEquipo(id){
-    abrirModalConDatos('modalOverlay',
-      fetch(`/equipos/datos/${id}/`).then(r=>{ if(!r.ok) throw new Error(); return r.json(); }))
-      .then(d=>{
-        if(!d) return;
-        document.querySelector('#modal .modal-header h2').innerHTML =
-          `Ver Equipo — ${d.nombre_equipo} <span class="modal-ver-badge"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg> SOLO LECTURA</span>`;
-        document.querySelector('.btn-cancel').textContent = 'Cerrar';
-        document.getElementById('modal').classList.add('modal-ver');
-        _llenarCampos(d);
-      });
+    abrirModalConDatos('modalOverlay', cargarEquipo(id), d=>{
+      document.getElementById('modal').classList.add('modal-ver');
+      document.querySelector('#modal .modal-header h2').innerHTML =
+        `Ver Equipo — ${esc(d.nombre_equipo)} <span class="modal-ver-badge"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg> SOLO LECTURA</span>`;
+      document.querySelector('.btn-cancel').textContent = 'Cerrar';
+      _llenarCampos(d);
+    });
   }
   function abrirModal(){
     document.getElementById('modalOverlay').classList.add('open');
   }
   function cerrarModal(){
-    document.getElementById('modalOverlay').classList.remove('open');
     const form = document.getElementById('equipoForm');
+    document.getElementById('modalOverlay').classList.remove('open');
+    document.getElementById('modal').classList.remove('modal-ver');
     form.action = form.dataset.crearUrl;
     document.querySelector('.modal-header h2').textContent = 'Dar de Alta — Equipo';
     document.querySelector('.btn-save').textContent = 'Dar de Alta';
-    document.getElementById('fIdEquipo').value = '';
-    document.getElementById('modal').classList.remove('modal-ver');
     document.querySelector('.btn-cancel').textContent = 'Cancelar';
-    limpiarErrores();
-    document.getElementById('equipoForm').reset();
-    document.getElementById('nombreNumero').value='';
-    document.getElementById('fRamNum').value='';
-    document.getElementById('fRam').value='';
-    document.getElementById('fAlmNum').value='';
-    document.getElementById('fAlm').value='';
-    document.getElementById('fAlmNum2').value='';
-    document.getElementById('wrapAlm2').style.display='none';
-    document.getElementById('wrapAlmTipo2').style.display='none';
-    document.getElementById('btnAlm2').innerHTML='<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar 2do disco';
-    resetCsel2();
-    document.getElementById('diskList').innerHTML='';
-    ['cselTipo','cselEstatus','cselBateria','cselArea'].forEach(id=>{
-      const el=document.getElementById(id);
-      el.querySelector('.csel-val').textContent='— Selecciona —';
-      el.querySelector('.csel-val').classList.add('csel-placeholder');
-      el.querySelector('input[type=hidden]').value='';
-      el.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-    });
-    const cAlm=document.getElementById('cselAlmTipo');
-    cAlm.querySelector('.csel-val').textContent='— Selecciona —';
-    cAlm.querySelector('.csel-val').classList.add('csel-placeholder');
-    cAlm.querySelector('input[type=hidden]').value='';
-    cAlm.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
+    form.reset();
+    document.getElementById('fIdEquipo').value = '';
+    document.getElementById('nombreNumero').value = '';
+    resetCsel('cselTipo');
+    resetCsel('cselEstatus');
     actualizarCampos('');
   }
   /* Escape, clic fuera, foco y bloqueo del fondo los gestiona app.js
@@ -522,29 +478,23 @@
     if(n2 && t2) val += (val ? ' + ' : '') + n2+' GB '+t2;
     document.getElementById('fAlm').value = val;
   }
+  const BTN_ALM2 = {
+    agregar: '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar 2do Disco',
+    quitar:  '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Quitar 2do Disco',
+  };
+  function alternarAlm2(mostrar){
+    document.getElementById('wrapAlm2').style.display     = mostrar ? '' : 'none';
+    document.getElementById('wrapAlmTipo2').style.display = mostrar ? '' : 'none';
+    document.getElementById('btnAlm2').innerHTML = mostrar ? BTN_ALM2.quitar : BTN_ALM2.agregar;
+    if(mostrar) return;
+    document.getElementById('fAlmNum2').value = '';
+    resetCsel('cselAlmTipo2');
+    syncAlm();
+  }
   function toggleAlm2(){
-    const wrap2  = document.getElementById('wrapAlm2');
-    const wrapT2 = document.getElementById('wrapAlmTipo2');
-    const btn    = document.getElementById('btnAlm2');
-    const visible = wrap2.style.display !== 'none';
-    if(visible){
-      wrap2.style.display  = 'none';
-      wrapT2.style.display = 'none';
-      btn.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar 2do disco';
-      document.getElementById('fAlmNum2').value = '';
-      resetCsel2();
-      syncAlm();
-    } else {
-      wrap2.style.display  = '';
-      wrapT2.style.display = '';
-      btn.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Quitar 2do Disco';
-    }
+    alternarAlm2(document.getElementById('wrapAlm2').style.display === 'none');
   }
-  function mostrarAlm2(){
-    document.getElementById('wrapAlm2').style.display  = '';
-    document.getElementById('wrapAlmTipo2').style.display = '';
-    document.getElementById('btnAlm2').innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Quitar 2do Disco';
-  }
+  function mostrarAlm2(){ alternarAlm2(true); }
   function addDisco(gbVal, tipoVal){
     const list = document.getElementById('diskList');
     const n    = list.children.length + 1;
@@ -587,13 +537,6 @@
     });
     document.getElementById('fAlm').value=parts.join(' + ');
   }
-  function resetCsel2(){
-    const c = document.getElementById('cselAlmTipo2');
-    c.querySelector('.csel-val').textContent = '— Selecciona —';
-    c.querySelector('.csel-val').classList.add('csel-placeholder');
-    c.querySelector('input[type=hidden]').value = '';
-    c.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-  }
   const CAMPOS_BASICOS = ['wrapMarca','wrapModelo','wrapSerie','wrapEstatus'];
   function bloquearBasicos(bloquear){
     CAMPOS_BASICOS.forEach(id=>{
@@ -603,36 +546,70 @@
     });
     document.getElementById('tipoHint').hidden = !bloquear;
   }
-  function actualizarCampos(tipo){
-    const show = id => document.getElementById(id).style.display='block';
-    const hide = id => document.getElementById(id).style.display='none';
-    hide('sec-laptop'); hide('sec-specs'); hide('sec-asignacion');
-    document.getElementById('campo-office').style.display='';
-    ['wrapAlmField','wrapAlmTipoField','wrapBtnAlm2Field'].forEach(id=>{
-      const el=document.getElementById(id); if(el) el.style.display='';
-    });
-    document.getElementById('sec-discos-srv').style.display='none';
-    const officeField=document.getElementById('campo-office');
-    officeField.parentElement.insertBefore(document.getElementById('wrapSOField'), officeField);
-    bloquearBasicos(!tipo);
-    if(!tipo) return;
-    if(tipo==='Laptop'){ show('sec-laptop'); show('sec-specs'); show('sec-asignacion'); }
-    else if(tipo==='PC'){ show('sec-specs'); show('sec-asignacion'); }
-    else if(tipo==='Servidor'){
-      show('sec-specs');
-      hide('campo-office');
-      ['wrapAlmField','wrapAlmTipoField','wrapBtnAlm2Field','wrapAlm2','wrapAlmTipo2'].forEach(id=>{
-        const el=document.getElementById(id); if(el) el.style.display='none';
+  /* Cada tipo de equipo admite unos bloques de campos y no otros. Al ocultar
+     un bloque sus campos se limpian y se deshabilitan, y un campo deshabilitado
+     no viaja en el POST: cambiar el tipo ya no arrastra datos del tipo anterior
+     ni al dar de alta ni al modificar. El orden de declaracion importa, porque
+     un bloque contenedor se resuelve antes que los que van dentro de el. */
+  const TIPOS_ASIGNABLES = ['Laptop', 'PC'];
+  const GRUPOS_CAMPOS = {
+    laptop:    { ids: ['sec-laptop'] },
+    specs:     { ids: ['sec-specs'] },
+    almSimple: { ids: ['wrapAlmField','wrapAlmTipoField','wrapBtnAlm2Field'],
+                 alOcultar: () => alternarAlm2(false) },
+    discosSrv: { ids: ['sec-discos-srv'],
+                 alOcultar: () => { document.getElementById('diskList').innerHTML = ''; } },
+    office:    { ids: ['campo-office'] },
+  };
+  const GRUPOS_POR_TIPO = {
+    Laptop:    ['laptop','specs','almSimple','office'],
+    PC:        ['specs','almSimple','office'],
+    Servidor:  ['specs','discosSrv'],
+    Impresora: [],
+  };
+  function limpiarCampo(el){
+    if(el.type==='checkbox' || el.type==='radio') el.checked = false;
+    else if(el.tagName==='SELECT') el.selectedIndex = 0;
+    else el.value = '';
+  }
+  function aplicarGrupo(nombre, visible){
+    const grupo = GRUPOS_CAMPOS[nombre];
+    grupo.ids.forEach(id=>{
+      const cont = document.getElementById(id);
+      if(!cont) return;
+      cont.style.display = visible ? '' : 'none';
+      cont.querySelectorAll('input, select, textarea').forEach(el=>{
+        if(!visible) limpiarCampo(el);
+        el.disabled = !visible;
       });
-      const diskSec=document.getElementById('sec-discos-srv');
-      diskSec.style.display='';
-      diskSec.parentElement.insertBefore(document.getElementById('wrapSOField'), diskSec);
-      if(document.getElementById('diskList').children.length===0) addDisco();
-    }
+      if(!visible) cont.querySelectorAll('.csel').forEach(c=>resetCsel(c.id));
+    });
+    if(!visible && grupo.alOcultar) grupo.alOcultar();
+  }
+  function actualizarCampos(tipo){
+    const visibles = GRUPOS_POR_TIPO[tipo] || [];
+    Object.keys(GRUPOS_CAMPOS).forEach(n=>aplicarGrupo(n, visibles.includes(n)));
+    const esServidor = tipo==='Servidor';
+    /* El servidor lista sus discos en un bloque a lo ancho: el Sistema
+       Operativo se coloca antes de ese bloque para no partir la rejilla. */
+    const ancla = document.getElementById(esServidor ? 'sec-discos-srv' : 'campo-office');
+    ancla.parentElement.insertBefore(document.getElementById('wrapSOField'), ancla);
+    if(esServidor && document.getElementById('diskList').children.length===0) addDisco();
+    actualizarBateria(document.getElementById('batSelect').value);
+    (esServidor ? syncDiscos : syncAlm)();
+    const asignable = TIPOS_ASIGNABLES.includes(tipo);
+    document.getElementById('sec-asignacion').style.display = asignable ? '' : 'none';
+    if(!asignable) resetCsel('cselUsuario','— Sin asignar —');
+    aplicarAsignacion();
+    bloquearBasicos(!tipo);
     limpiarErrores();
   }
   function actualizarBateria(val){
-    document.getElementById('campo-bat').style.display = val==='false' ? 'block':'none';
+    const extraible = val==='false';
+    const serie = document.getElementById('fBatSerie');
+    document.getElementById('campo-bat').style.display = extraible ? '' : 'none';
+    if(!extraible) serie.value = '';
+    serie.disabled = !extraible;
   }
   function limpiarErrores(){
     document.querySelectorAll('.error').forEach(e=>e.classList.remove('error'));
@@ -652,12 +629,17 @@
     limpiarErrores();
     const tipo   = document.getElementById('tipoEquipo').value;
     const nombre = document.getElementById('nombreNumero').value.trim();
+    const serie  = document.getElementById('fSerie').value.trim();
     const errores = [];
     if(!nombre)   marcarError('nombreNumero','Nombre del Equipo',errores);
+    else if(yaRegistrado('nombre','CECSA-'+nombre))
+      marcarError('nombreNumero','Nombre del Equipo — CECSA-'+nombre+' ya está registrado',errores);
     if(!tipo)     marcarCselError('cselTipo','Tipo de Equipo',errores);
     if(!document.getElementById('fMarca').value.trim())  marcarError('fMarca','Marca',errores);
     if(!document.getElementById('fModelo').value.trim()) marcarError('fModelo','Modelo',errores);
-    if(!document.getElementById('fSerie').value.trim())  marcarError('fSerie','Número de Serie',errores);
+    if(!serie) marcarError('fSerie','Número de Serie',errores);
+    else if(yaRegistrado('serie',serie))
+      marcarError('fSerie','Número de Serie — ya pertenece a otro equipo',errores);
     if(!document.getElementById('fEstatus').value)       marcarCselError('cselEstatus','Estatus',errores);
     if(tipo==='Laptop'){
       if(!document.getElementById('batSelect').value)      marcarCselError('cselBateria','Batería Integrada',errores);
@@ -724,5 +706,15 @@
   searchInput.addEventListener('keydown', e=>{ if(e.key==='Enter'){ e.preventDefault(); filtrarTabla(); } });
   filterTipo.addEventListener('change', filtrarTabla);
   filterEstatus.addEventListener('change', filtrarTabla);
+
+  /* Estado inicial del formulario desde el mismo sitio que lo restablece al
+     cerrar: sin tipo elegido no hay ningun bloque de campos activo. */
+  actualizarCampos('');
+  autoActualizar({
+    url: "{% url 'equipos_actualizacion' %}",
+    destino: '#equiposTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+    tras: filtrarTabla,
+  });
 </script>
 {% endblock %}

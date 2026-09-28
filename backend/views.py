@@ -1,15 +1,75 @@
+import logging
+import os
+import threading
+from collections import OrderedDict
 from functools import wraps
-from datetime import datetime, date as date_type
+from datetime import datetime, date as date_type, timedelta
 import json as json_lib
+import re
+import secrets
 from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.http import JsonResponse, HttpResponse
-from django.db import connection
+from django.template.loader import render_to_string
+from django.db import connection, transaction, IntegrityError
+
+CLAVES_NIVEL = ('consultar', 'crear', 'modificar', 'eliminar', 'exportar', 'importar')
+NIVEL_MINIMO = {'consultar': 1, 'crear': 0, 'modificar': 0,
+                'eliminar': 0, 'exportar': 0, 'importar': 0}
+ESTATUS_VALIDOS = ('ACT', 'INA')
+TIPOS_EQUIPO = ('Laptop', 'PC', 'Servidor', 'Impresora')
+TIPOS_ASIGNABLES = ('Laptop', 'PC')
+MAX_INTENTOS = 5
+BLOQUEO_MINUTOS = 15
+
+
+def _contexto_sesion(request):
+    """Vigencia de la sesión y niveles de acceso en una sola consulta.
+
+    El token se compara contra la BD en cada petición: así cerrar sesión o
+    desactivar al usuario invalida al instante todas las copias de la cookie,
+    que por sí sola no se puede revocar. Los niveles siguen releyéndose para
+    que un cambio en Configuración aplique sin cerrar sesión. Va junto para
+    no gastar dos consultas por petición donde antes había una.
+    """
+    memoria = getattr(request, '_ctx_sesion', None)
+    if memoria is not None:
+        return memoria
+    ctx = {'valida': False, 'niveles': dict(NIVEL_MINIMO)}
+    usuario_id = request.session.get('usuario_id')
+    if usuario_id:
+        with connection.cursor() as cursor:
+            cursor.execute("""
+                SELECT u.session_token, u.estatus,
+                       n.consultar, n.crear, n.modificar,
+                       n.eliminar, n.exportar, n.importar
+                FROM usuarios u
+                LEFT JOIN cat_roles r    ON r.id_rol = u.fk_rol AND r.estatus = 'ACT'
+                LEFT JOIN cat_permisos p ON p.id_permiso = r.fk_permisos AND p.estatus = 'ACT'
+                LEFT JOIN cat_nivel n    ON n.id_nivel = p.id_nivel AND n.estatus = 'ACT'
+                WHERE u.id_usuario = %s
+            """, [usuario_id])
+            row = cursor.fetchone()
+        guardado = request.session.get('session_token')
+        if row and row[0] and guardado and secrets.compare_digest(row[0], guardado):
+            ctx['valida'] = row[1] != 'INA'
+            if ctx['valida'] and row[2] is not None:
+                ctx['niveles'] = {c: int(v or 0) for c, v in zip(CLAVES_NIVEL, row[2:8])}
+    request._ctx_sesion = ctx
+    return ctx
+
 
 def login_requerido(view_func):
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
         if not request.session.get('usuario_id'):
+            return redirect('login')
+        if not _contexto_sesion(request)['valida']:
+            request.session.flush()
+            if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or \
+               'application/json' in request.headers.get('Accept', ''):
+                return JsonResponse({'error': 'Tu sesión terminó.'}, status=401)
+            messages.error(request, 'Tu sesión terminó. Vuelve a iniciar sesión.')
             return redirect('login')
         return view_func(request, *args, **kwargs)
     return wrapper
@@ -32,33 +92,11 @@ def _ticket_es_propio(request, id_ticket):
     return row is not None and row[0] == request.session.get('usuario_id')
 
 def _niveles_sesion(request):
-    """Niveles de acceso del usuario, leídos de la BD en cada petición para
-    que los cambios hechos en Configuración apliquen al momento, sin tener
-    que cerrar sesión. Se consulta una sola vez por petición (se memoriza
-    en el request); si la cadena rol-permiso-nivel está rota o inactiva,
-    por seguridad queda en solo consultar."""
-    memoria = getattr(request, '_niveles_cache', None)
-    if memoria is not None:
-        return memoria
-    niveles = {'consultar': 1, 'crear': 0, 'modificar': 0,
-               'eliminar': 0, 'exportar': 0, 'importar': 0}
-    rol_id = request.session.get('usuario_rol_id')
-    if rol_id:
-        with connection.cursor() as cursor:
-            cursor.execute("""
-                SELECT n.consultar, n.crear, n.modificar,
-                       n.eliminar, n.exportar, n.importar
-                FROM cat_roles r
-                JOIN cat_permisos p ON p.id_permiso = r.fk_permisos AND p.estatus = 'ACT'
-                JOIN cat_nivel n ON n.id_nivel = p.id_nivel AND n.estatus = 'ACT'
-                WHERE r.id_rol = %s AND r.estatus = 'ACT'
-            """, [rol_id])
-            row = cursor.fetchone()
-        if row:
-            claves = ('consultar', 'crear', 'modificar', 'eliminar', 'exportar', 'importar')
-            niveles = {c: int(v or 0) for c, v in zip(claves, row)}
-    request._niveles_cache = niveles
-    return niveles
+    """Niveles de acceso del usuario. Los resuelve _contexto_sesion junto con
+    la vigencia de la sesión, en una sola consulta por petición; si la cadena
+    rol-permiso-nivel está rota o inactiva, por seguridad queda en solo
+    consultar."""
+    return _contexto_sesion(request)['niveles']
 
 def nivel_requerido(nivel):
     """Candado del servidor: la acción solo corre si el nivel lo permite."""
@@ -73,6 +111,92 @@ def nivel_requerido(nivel):
             return JsonResponse({'error': 'Sin nivel de acceso.'}, status=403)
         return wrapper
     return decorator
+
+ULTIMA_ATENCION = """
+    LEFT JOIN LATERAL (
+        SELECT s2.estatus_firmas, s2.numero_atencion, s2.fk_usuario_ti,
+               s2.es_mantenimiento, s2.es_respaldo, s2.es_cambio_pieza
+        FROM seguimiento_ticket s2
+        WHERE s2.fk_ticket = t.id_ticket
+        ORDER BY s2.numero_atencion DESC
+        LIMIT 1
+    ) s ON TRUE
+"""
+
+
+def _ip(request):
+    reenviada = request.META.get('HTTP_X_FORWARDED_FOR', '')
+    if reenviada:
+        return reenviada.split(',')[0].strip()
+    return request.META.get('REMOTE_ADDR', '')
+
+
+def _bitacora(cursor, request, accion, tabla, registro, detalle=None):
+    cursor.execute("""
+        INSERT INTO bitacora (fk_usuario, accion, tabla_afectada, registro_afectado,
+                              detalle, ip, fecha)
+        VALUES (%s, %s, %s, %s, %s, %s, %s)
+    """, [request.session.get('usuario_id'), accion[:30], tabla[:50], str(registro)[:50],
+          (detalle or '')[:300], _ip(request)[:45], datetime.now()])
+
+
+def _atencion_actual(cursor, id_ticket):
+    cursor.execute("""
+        SELECT id_atencion, numero_atencion, estatus_firmas, fk_usuario_ti
+        FROM seguimiento_ticket
+        WHERE fk_ticket = %s
+        ORDER BY numero_atencion DESC
+        LIMIT 1
+    """, [id_ticket])
+    return cursor.fetchone()
+
+
+def _tecnicos_ti(cursor):
+    cursor.execute("""
+        SELECT id_usuario, nombre, apellido_paterno, apellido_materno
+        FROM usuarios
+        WHERE fk_rol = 'ti1' AND estatus = 'ACT'
+        ORDER BY nombre, apellido_paterno
+    """)
+    return [{'id_usuario': r[0], 'nombre_completo': ' '.join(p for p in r[1:4] if p)}
+            for r in cursor.fetchall()]
+
+
+def propietario_requerido(comprobar):
+    """Deja la autorización por registro en la firma de la vista, no en que
+    alguien se acuerde de llamar al helper dentro. Así se coló #005: la vista
+    validaba el tipo pero nunca al dueño. Responde 404 y no 403 para no
+    confirmar que el registro existe."""
+    def decorator(view_func):
+        @wraps(view_func)
+        def wrapper(request, *args, **kwargs):
+            if not comprobar(request, **kwargs):
+                if 'text/html' in request.headers.get('Accept', ''):
+                    messages.error(request, 'No tienes acceso a ese registro.')
+                    return redirect('dashboard')
+                return JsonResponse({'error': 'No encontrado'}, status=404)
+            return view_func(request, *args, **kwargs)
+        return wrapper
+    return decorator
+
+
+def _es_ticket_propio(request, id_ticket, **_):
+    return _ticket_es_propio(request, id_ticket)
+
+
+def _ve_atencion(request, id_ticket, **_):
+    return _puede_ver_atencion(request, id_ticket)
+
+
+def _ve_servicio(request, tipo, id_registro, **_):
+    if tipo not in _TABLA_SERVICIO:
+        return False
+    tabla, campo_id, _campo = _TABLA_SERVICIO[tipo]
+    with connection.cursor() as cursor:
+        cursor.execute(f"SELECT fk_equipo FROM {tabla} WHERE {campo_id} = %s", [id_registro])
+        fila = cursor.fetchone()
+    return bool(fila) and _puede_ver_servicio_independiente(request, fila[0])
+
 
 def _crear_notificacion(cursor, fk_usuario, fk_ticket, tipo, mensaje):
     cursor.execute("""
@@ -157,17 +281,101 @@ def _guardar_cambio_pieza(cursor, fk_ticket, fk_usuario_ti, fk_equipo, fk_nombre
                   (pieza.get('numero_serie') or '')[:100]])
     return id_cambio
 
-def _equipos_de_usuario(cursor, usuario_id):
-    """Lo inverso de _equipo_usuario_asignado_id: qué equipos tiene asignados
-    este usuario, comparando por pedazos del nombre (mismo motivo: texto libre)."""
-    cursor.execute("SELECT nombre, apellido_paterno, apellido_materno FROM usuarios WHERE id_usuario = %s", [usuario_id])
-    row = cursor.fetchone()
-    partes = [p.upper() for p in row if p] if row else []
+log = logging.getLogger('backend')
+
+_FIRMAS_IMAGEN = ((b'\xff\xd8\xff', 'image/jpeg'), (b'\x89PNG\r\n\x1a\n', 'image/png'))
+MAX_FOTO = 5 * 1024 * 1024
+
+
+def _leer_foto(archivo):
+    """Devuelve (bytes, error). Comprueba peso y firma binaria real: la
+    extensión y el content-type los pone el navegador y se falsean solos.
+    Antes entraba cualquier archivo del tamaño que fuera, directo a memoria."""
+    if not archivo:
+        return None, None
+    if archivo.size > MAX_FOTO:
+        return None, f'"{archivo.name}" pesa más de 5 MB.'
+    datos = archivo.read()
+    if not any(datos.startswith(f) for f, _ in _FIRMAS_IMAGEN):
+        return None, f'"{archivo.name}" no es una imagen JPG o PNG válida.'
+    return datos, None
+
+
+def _tipo_imagen(datos):
+    for firma, mime in _FIRMAS_IMAGEN:
+        if datos and datos.startswith(firma):
+            return mime
+    return 'application/octet-stream'
+
+
+def _texto(request, campo, maximo):
+    """Recorta al tamaño real de la columna. El maxlength del formulario solo
+    vive en el navegador y se quita desde la consola: sin este corte, un texto
+    largo revienta el INSERT con un error 500."""
+    return (request.POST.get(campo, '') or '').strip()[:maximo]
+
+
+def _opcion(valor, permitidos, por_omision=None):
+    """Solo deja pasar valores de una lista cerrada. Los desplegables la
+    limitan en pantalla, pero un POST directo manda lo que sea: sin esto un
+    estatus inventado cabe en la columna y deja al registro fuera de los
+    filtros, pero todavía funcional."""
+    valor = (valor or '').strip()
+    return valor if valor in permitidos else por_omision
+
+
+def _palabras(texto):
+    return {p for p in re.split(r'[^0-9A-ZÁÉÍÓÚÜÑ]+', (texto or '').upper()) if p}
+
+
+def _coincide_nombre(asignado, partes):
+    """Respaldo para los equipos que todavía no tienen fk_usuario_asignado.
+    Compara palabras completas, no fragmentos: con `in` sobre la cadena,
+    "ANA" coincidía dentro de "MARIANA" y autorizaba a la persona equivocada."""
     if not partes:
-        return []
-    cursor.execute("SELECT id_equipo, nombre_equipo, usuario_asignado FROM cat_equipos WHERE usuario_asignado IS NOT NULL")
-    return [(id_eq, nombre) for id_eq, nombre, asignado in cursor.fetchall()
-            if all(parte in asignado.upper() for parte in partes)]
+        return False
+    return partes <= _palabras(asignado)
+
+
+def _equipos_de_usuario(cursor, usuario_id):
+    """Equipos de este usuario. Manda la relación real; el nombre solo se usa
+    para los equipos que aún no la tienen, y ahí se exige que ninguna otra
+    persona encaje igual."""
+    cursor.execute("""
+        SELECT id_equipo, nombre_equipo FROM cat_equipos
+        WHERE fk_usuario_asignado = %s
+    """, [usuario_id])
+    equipos = list(cursor.fetchall())
+
+    cursor.execute("""
+        SELECT nombre, apellido_paterno, apellido_materno FROM usuarios
+        WHERE id_usuario = %s
+    """, [usuario_id])
+    fila = cursor.fetchone()
+    partes = _palabras(' '.join(p for p in fila if p)) if fila else set()
+    if not partes:
+        return equipos
+
+    cursor.execute("""
+        SELECT id_equipo, nombre_equipo, usuario_asignado FROM cat_equipos
+        WHERE fk_usuario_asignado IS NULL AND usuario_asignado IS NOT NULL
+    """)
+    pendientes = cursor.fetchall()
+    if not pendientes:
+        return equipos
+
+    cursor.execute("""
+        SELECT id_usuario, nombre, apellido_paterno, apellido_materno FROM usuarios
+        WHERE estatus != 'INA'
+    """)
+    personas = [(uid, _palabras(' '.join(p for p in resto if p)))
+                for uid, *resto in cursor.fetchall()]
+    for id_eq, nombre_eq, asignado in pendientes:
+        candidatos = [uid for uid, pal in personas if pal and pal <= _palabras(asignado)]
+        if candidatos == [usuario_id]:
+            equipos.append((id_eq, nombre_eq))
+    return equipos
+
 
 def _puede_ver_servicio_independiente(request, fk_equipo):
     """T.I siempre puede; el usuario solo si ese equipo está asignado a él."""
@@ -176,31 +384,66 @@ def _puede_ver_servicio_independiente(request, fk_equipo):
     with connection.cursor() as cursor:
         return _equipo_usuario_asignado_id(cursor, fk_equipo) == request.session.get('usuario_id')
 
+
 def _equipo_usuario_asignado_id(cursor, fk_equipo):
-    """Busca qué usuario tiene asignado un equipo, comparando por pedazos del
-    nombre (usuario_asignado es texto libre y no siempre viene en el mismo
-    orden de nombre/apellidos)."""
+    """Resguardante de un equipo. Usa la relación real cuando existe; si el
+    equipo todavía no la tiene, cae al nombre exigiendo palabras completas y
+    una única coincidencia: ante dos candidatos no autoriza a ninguno."""
     if not fk_equipo:
         return None
-    cursor.execute("SELECT usuario_asignado FROM cat_equipos WHERE id_equipo = %s", [fk_equipo])
+    cursor.execute("""
+        SELECT fk_usuario_asignado, usuario_asignado FROM cat_equipos
+        WHERE id_equipo = %s
+    """, [fk_equipo])
     row = cursor.fetchone()
-    if not row or not row[0]:
+    if not row:
         return None
-    asignado = row[0].upper()
-    cursor.execute("SELECT id_usuario, nombre, apellido_paterno, apellido_materno FROM usuarios WHERE estatus != 'INA'")
-    for uid, nombre, paterno, materno in cursor.fetchall():
-        partes = [p for p in (nombre, paterno, materno) if p]
-        if partes and all(parte.upper() in asignado for parte in partes):
-            return uid
-    return None
+    if row[0]:
+        return row[0]
+    if not row[1]:
+        return None
+    asignado = _palabras(row[1])
+    cursor.execute("""
+        SELECT id_usuario, nombre, apellido_paterno, apellido_materno FROM usuarios
+        WHERE estatus != 'INA'
+    """)
+    candidatos = []
+    for uid, *resto in cursor.fetchall():
+        partes = _palabras(' '.join(p for p in resto if p))
+        if partes and partes <= asignado:
+            candidatos.append(uid)
+    return candidatos[0] if len(candidatos) == 1 else None
+
+def _intentos_recientes(cursor, username, ip):
+    cursor.execute("""
+        SELECT COUNT(*) FROM intentos_login
+        WHERE exito = FALSE AND fecha > %s AND (username = %s OR ip = %s)
+    """, [datetime.now() - timedelta(minutes=BLOQUEO_MINUTOS), username, ip])
+    return cursor.fetchone()[0]
+
+
+def _registrar_intento(cursor, username, ip, exito):
+    cursor.execute("""
+        INSERT INTO intentos_login (username, ip, exito, fecha) VALUES (%s, %s, %s, %s)
+    """, [username, ip, exito, datetime.now()])
+
 
 def login_view(request):
-    if request.session.get('usuario_id'):
+    if request.session.get('usuario_id') and _contexto_sesion(request)['valida']:
         return redirect('dashboard')
     if request.method == 'POST':
-        username = request.POST.get('username', '').strip()
+        username = request.POST.get('username', '').strip()[:100]
         password = request.POST.get('password', '')
+        ip = _ip(request)[:45]
         with connection.cursor() as cursor:
+            if _intentos_recientes(cursor, username, ip) >= MAX_INTENTOS:
+                _bitacora(cursor, request, 'BLOQUEO', 'usuarios', username,
+                          'Demasiados intentos fallidos')
+                messages.error(
+                    request,
+                    f'Demasiados intentos fallidos. Espera {BLOQUEO_MINUTOS} minutos '
+                    'o solicita apoyo al área de Sistemas.')
+                return render(request, 'login.html')
             cursor.execute("""
                 SELECT u.id_usuario, u.nombre, u.apellido_paterno, u.apellido_materno,
                        u.fk_rol, u.estatus, r.descripcion, u.area
@@ -209,61 +452,120 @@ def login_view(request):
                 WHERE u.username = %s AND u.password = %s
             """, [username, password])
             row = cursor.fetchone()
-        if row:
+            if not row:
+                _registrar_intento(cursor, username, ip, False)
+                messages.error(request, 'Usuario o contraseña incorrectos.')
+                return render(request, 'login.html')
             if row[5] == 'INA':
+                _registrar_intento(cursor, username, ip, False)
                 messages.error(request, 'Usuario deshabilitado. Contacta al administrador.')
-            else:
-                request.session['usuario_id']       = row[0]
-                request.session['usuario_nombre']   = row[1]
-                request.session['usuario_paterno']  = row[2]
-                request.session['usuario_materno']  = row[3]
-                request.session['usuario_rol_id']   = row[4]
-                request.session['usuario_rol']      = row[6] or 'Usuario'
-                request.session['usuario_username'] = username
-                request.session['usuario_area']     = row[7] or ''
-                return redirect('dashboard')
-        else:
-            messages.error(request, 'Usuario o contraseña incorrectos.')
+                return render(request, 'login.html')
+            token = secrets.token_urlsafe(32)[:64]
+            cursor.execute("UPDATE usuarios SET session_token = %s WHERE id_usuario = %s",
+                           [token, row[0]])
+            _registrar_intento(cursor, username, ip, True)
+
+        request.session.cycle_key()
+        request.session['usuario_id']       = row[0]
+        request.session['usuario_nombre']   = row[1]
+        request.session['usuario_paterno']  = row[2]
+        request.session['usuario_materno']  = row[3]
+        request.session['usuario_rol_id']   = row[4]
+        request.session['usuario_rol']      = row[6] or 'Usuario'
+        request.session['usuario_username'] = username
+        request.session['usuario_area']     = row[7] or ''
+        request.session['session_token']    = token
+        with connection.cursor() as cursor:
+            _bitacora(cursor, request, 'LOGIN', 'usuarios', row[0], 'Inicio de sesión')
+        return redirect('dashboard')
     return render(request, 'login.html')
 
 @login_requerido
 def dashboard_view(request):
     context = {
-        'username':  request.session.get('usuario_username', ''),
-        'nombre':    request.session.get('usuario_nombre', ''),
         'apellidoPaterno':  request.session.get('usuario_paterno', ''),
         'apellidoMaterno':  request.session.get('usuario_materno', ''),
-        'rol':       request.session.get('usuario_rol', 'Usuario'),
-        'rol_id':    request.session.get('usuario_rol_id', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
     }
     return render(request, 'dashboard.html', context)
 
 def logout_view(request):
+    usuario_id = request.session.get('usuario_id')
+    if usuario_id:
+        with connection.cursor() as cursor:
+            cursor.execute("UPDATE usuarios SET session_token = NULL WHERE id_usuario = %s",
+                           [usuario_id])
+            _bitacora(cursor, request, 'LOGOUT', 'usuarios', usuario_id, 'Cierre de sesión')
     request.session.flush()
     return redirect('login')
+
+DIAS_VENTANA = 90
+TOPE_FILAS = 1000
+
+
+def _ventana(request):
+    """Rango de fechas que se consulta. Por omisión los últimos 90 días: sin
+    esto las listas traían todas las filas y el navegador las filtraba, lo que
+    deja de funcionar con años de historia. `desde=` y `hasta=` permiten mirar
+    más atrás sin cambiar cómo se busca dentro de lo cargado."""
+    hoy = date_type.today()
+    try:
+        hasta = datetime.strptime(request.GET['hasta'], '%Y-%m-%d').date()
+    except (KeyError, ValueError):
+        hasta = hoy
+    try:
+        desde = datetime.strptime(request.GET['desde'], '%Y-%m-%d').date()
+    except (KeyError, ValueError):
+        desde = hasta - timedelta(days=DIAS_VENTANA)
+    if desde > hasta:
+        desde, hasta = hasta, desde
+    return desde, hasta
+
+
+def _ctx_ventana(desde, hasta, total):
+    return {
+        'filtro_desde': desde.strftime('%Y-%m-%d'),
+        'filtro_hasta': hasta.strftime('%Y-%m-%d'),
+        'filtro_dias': DIAS_VENTANA,
+        'filtro_total': total,
+        'filtro_topado': total >= TOPE_FILAS,
+    }
+
+
+def _respuesta_filas(request, plantilla, contexto, stats=None):
+    """Respuesta del sondeo de un listado: las filas armadas con el mismo
+    parcial que usa la pagina, y los contadores cuando la pantalla los tiene.
+    El cliente compara ese html con el que ya tiene y solo repinta si cambio."""
+    carga = {'tbody_html': render_to_string(plantilla, contexto, request=request)}
+    if stats is not None:
+        carga['stats'] = stats
+    return JsonResponse(carga)
+
 
 def _tickets_y_stats(request):
     if not _niveles_sesion(request).get('consultar'):
         return [], {'total': 0, 'pendiente': 0, 'proceso': 0, 'finalizado': 0}
     usuario_id = request.session.get('usuario_id')
-    filtro_where = "WHERE t.fk_usuario = %s"
-    filtro_params = [usuario_id]
+    desde, hasta = _ventana(request)
+    filtro_where = """WHERE t.fk_usuario = %s
+                        AND t.fecha_creacion >= %s AND t.fecha_creacion < %s"""
+    filtro_params = [usuario_id, desde, hasta + timedelta(days=1)]
     with connection.cursor() as cursor:
         cursor.execute(f"""
             SELECT t.id_ticket, t.titulo, t.area, t.dirigido_personal,
                    t.estatus, t.fecha_creacion, t.fk_equipo, t.fk_nombre_equipo,
                    t.estatus_usuario, t.descripcion,
-                   u.nombre, u.apellido_paterno, u.apellido_materno
+                   u.nombre, u.apellido_paterno, u.apellido_materno,
+                   t.motivo_cancelacion
             FROM ticket_usuario t
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
             {filtro_where}
             ORDER BY CASE t.estatus WHEN 'PEN' THEN 1 WHEN 'PRO' THEN 2 WHEN 'FIN' THEN 3 ELSE 4 END,
                      t.fecha_creacion DESC
-        """, filtro_params)
+            LIMIT %s
+        """, filtro_params + [TOPE_FILAS])
         cols = ['id_ticket','titulo','area','dirigido_personal',
                 'estatus','fecha_creacion','fk_equipo','fk_nombre_equipo','estatus_usuario','descripcion',
-                'creador_nombre','creador_apellido','creador_materno']
+                'creador_nombre','creador_apellido','creador_materno','motivo_cancelacion']
         tickets = [dict(zip(cols, r)) for r in cursor.fetchall()]
         # Sin JOIN a usuarios: no se usa ninguna de sus columnas y, al ser
         # LEFT JOIN, tampoco filtraba filas. El resultado es idéntico.
@@ -279,54 +581,78 @@ def _tickets_y_stats(request):
         stats = {'total': s[0] or 0, 'pendiente': s[1] or 0, 'proceso': s[2] or 0, 'finalizado': s[3] or 0}
     return tickets, stats
 
+def _equipos_seleccionables(cursor, request):
+    if request.session.get('usuario_rol_id') == 'ti1':
+        cursor.execute("SELECT id_equipo, nombre_equipo FROM cat_equipos")
+        filas = cursor.fetchall()
+    else:
+        filas = _equipos_de_usuario(cursor, request.session.get('usuario_id'))
+    return [{'id_equipo': r[0], 'nombre_equipo': r[1]}
+            for r in sorted(filas, key=lambda f: f[1] or '')]
+
+
+def _equipo_para_ticket(cursor, request, fk_equipo):
+    if not fk_equipo:
+        return None, None
+    cursor.execute("SELECT id_equipo, nombre_equipo FROM cat_equipos WHERE id_equipo = %s",
+                   [fk_equipo])
+    row = cursor.fetchone()
+    if not row:
+        return None, None
+    if request.session.get('usuario_rol_id') == 'ti1':
+        return row[0], row[1]
+    if _equipo_usuario_asignado_id(cursor, fk_equipo) != request.session.get('usuario_id'):
+        return None, None
+    return row[0], row[1]
+
+
 @login_requerido
 def tickets_lista(request):
     tickets, stats = _tickets_y_stats(request)
+    desde, hasta = _ventana(request)
     with connection.cursor() as cursor:
-        cursor.execute("SELECT id_equipo, nombre_equipo FROM cat_equipos ORDER BY nombre_equipo")
-        equipos = [{'id_equipo': r[0], 'nombre_equipo': r[1]} for r in cursor.fetchall()]
+        equipos = _equipos_seleccionables(cursor, request)
     ctx = {
         'tickets': tickets,
         'equipos': equipos,
         'stats':   stats,
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'rol':      request.session.get('usuario_rol', 'Usuario'),
-        'rol_id':   request.session.get('usuario_rol_id'),
-        'usuario_area': request.session.get('usuario_area', ''),
+        **_ctx_ventana(desde, hasta, len(tickets)),
     }
     return render(request, 'tickets/lista.html', ctx)
 
 @login_requerido
 @nivel_requerido('consultar')
 def tickets_actualizacion(request):
-    from django.template.loader import render_to_string
     tickets, stats = _tickets_y_stats(request)
-    tbody_html = render_to_string('tickets/_filas.html', {'tickets': tickets}, request=request)
-    return JsonResponse({'tbody_html': tbody_html, 'stats': stats})
+    return _respuesta_filas(request, 'tickets/_filas.html', {'tickets': tickets}, stats)
 
 @login_requerido
 @nivel_requerido('crear')
 def ticket_guardar(request):
     if request.method != 'POST':
         return redirect('tickets_lista')
-    titulo            = request.POST.get('titulo', '').strip()
-    area              = request.POST.get('id_area', '').strip()
-    dirigido_personal = request.POST.get('id_dirigido', '').strip()
-    fk_equipo         = request.POST.get('fk_equipo', '').strip() or None
-    fk_nombre_equipo  = request.POST.get('fk_nombre_equipo', '').strip() or None
-    descripcion       = request.POST.get('descripcion', '').strip()
-    observacion       = request.POST.get('observaciones', '').strip() or None
+    titulo            = _texto(request, 'titulo', 200)
+    area              = _texto(request, 'id_area', 100)
+    dirigido_personal = _texto(request, 'id_dirigido', 100)
+    fk_equipo         = _texto(request, 'fk_equipo', 6) or None
+    descripcion       = _texto(request, 'descripcion', 1000)
+    observacion       = _texto(request, 'observaciones', 1000) or None
     fk_usuario        = request.session.get('usuario_id')
     if not titulo or not area or not dirigido_personal or not fk_equipo or not descripcion:
         messages.error(request, 'Faltan campos obligatorios.')
         return redirect('tickets_lista')
     fotos = []
     for i in range(1, 5):
-        f = request.FILES.get(f'foto{i}')
-        fotos.append(f.read() if f else None)
+        datos, error = _leer_foto(request.FILES.get(f'foto{i}'))
+        if error:
+            messages.error(request, error)
+            return redirect('tickets_lista')
+        fotos.append(datos)
     with connection.cursor() as cursor:
+        fk_equipo, fk_nombre_equipo = _equipo_para_ticket(cursor, request, fk_equipo)
+        if not fk_equipo:
+            messages.error(request, 'El equipo seleccionado no está asignado a ti.')
+            return redirect('tickets_lista')
         cursor.execute("""
             INSERT INTO ticket_usuario
               (titulo, area, dirigido_personal, descripcion, observacion_opcional,
@@ -345,9 +671,8 @@ def ticket_guardar(request):
 
 @login_requerido
 @nivel_requerido('consultar')
+@propietario_requerido(_es_ticket_propio)
 def ticket_datos(request, id_ticket):
-    if not _ticket_es_propio(request, id_ticket):
-        return JsonResponse({'error': 'No encontrado'}, status=404)
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT id_ticket, titulo, area, dirigido_personal, descripcion,
@@ -378,19 +703,19 @@ def ticket_datos(request, id_ticket):
 
 @login_requerido
 @nivel_requerido('consultar')
+@propietario_requerido(_es_ticket_propio)
 def ticket_foto(request, id_ticket, n):
     from django.http import HttpResponse, Http404
     col = f'foto{n}'
     if col not in ('foto1', 'foto2', 'foto3', 'foto4'):
-        raise Http404
-    if not _ticket_es_propio(request, id_ticket):
         raise Http404
     with connection.cursor() as cursor:
         cursor.execute(f"SELECT {col} FROM ticket_usuario WHERE id_ticket = %s", [id_ticket])
         row = cursor.fetchone()
     if not row or row[0] is None:
         raise Http404
-    return HttpResponse(bytes(row[0]), content_type='image/jpeg')
+    datos = bytes(row[0])
+    return HttpResponse(datos, content_type=_tipo_imagen(datos))
 
 @login_requerido
 @nivel_requerido('modificar')
@@ -400,21 +725,27 @@ def ticket_actualizar(request, id_ticket):
     if not _ticket_es_propio(request, id_ticket):
         messages.error(request, 'No puedes modificar un ticket que no es tuyo.')
         return redirect('tickets_lista')
-    titulo      = request.POST.get('titulo', '').strip()
-    area        = request.POST.get('id_area', '').strip()
-    dirigido    = request.POST.get('id_dirigido', '').strip()
-    fk_equipo   = request.POST.get('fk_equipo', '').strip() or None
-    fk_nombre   = request.POST.get('fk_nombre_equipo', '').strip() or None
-    descripcion = request.POST.get('descripcion', '').strip()
-    observacion = request.POST.get('observaciones', '').strip() or None
+    titulo      = _texto(request, 'titulo', 200)
+    area        = _texto(request, 'id_area', 100)
+    dirigido    = _texto(request, 'id_dirigido', 100)
+    fk_equipo   = _texto(request, 'fk_equipo', 6) or None
+    descripcion = _texto(request, 'descripcion', 1000)
+    observacion = _texto(request, 'observaciones', 1000) or None
     foto_sets, foto_vals = [], []
     for i in range(1, 5):
-        f = request.FILES.get(f'foto{i}')
-        if f:
+        datos, error = _leer_foto(request.FILES.get(f'foto{i}'))
+        if error:
+            messages.error(request, error)
+            return redirect('tickets_lista')
+        if datos:
             foto_sets.append(f'foto{i}=%s')
-            foto_vals.append(f.read())
+            foto_vals.append(datos)
     extra = (', ' + ', '.join(foto_sets)) if foto_sets else ''
     with connection.cursor() as cursor:
+        fk_equipo, fk_nombre = _equipo_para_ticket(cursor, request, fk_equipo)
+        if not fk_equipo:
+            messages.error(request, 'El equipo seleccionado no está asignado a ti.')
+            return redirect('tickets_lista')
         cursor.execute(f"""
             UPDATE ticket_usuario
             SET titulo=%s, area=%s, dirigido_personal=%s,
@@ -458,6 +789,7 @@ def _seguimiento_tickets(request):
         return []
     rol_id = request.session.get('usuario_rol_id')
     usuario_id = request.session.get('usuario_id')
+    desde, hasta = _ventana(request)
     filtro_rol = "" if rol_id == 'ti1' else "AND u.fk_rol != 'ti1'"
     with connection.cursor() as cursor:
         cursor.execute(f"""
@@ -469,31 +801,42 @@ def _seguimiento_tickets(request):
                    (SELECT id_respaldo FROM atencion_respaldo r WHERE r.fk_ticket = t.id_ticket
                       ORDER BY r.fecha_creacion DESC LIMIT 1) AS id_respaldo,
                    (SELECT id_cambio FROM atencion_cambio_pieza c WHERE c.fk_ticket = t.id_ticket
-                      ORDER BY c.fecha_creacion DESC LIMIT 1) AS id_cambio
+                      ORDER BY c.fecha_creacion DESC LIMIT 1) AS id_cambio,
+                   s.numero_atencion, s.fk_usuario_ti,
+                   ti.nombre, ti.apellido_paterno,
+                   t.motivo_cancelacion
             FROM ticket_usuario t
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
-            LEFT JOIN seguimiento_ticket s ON s.fk_ticket = t.id_ticket
+            {ULTIMA_ATENCION}
+            LEFT JOIN usuarios ti ON ti.id_usuario = s.fk_usuario_ti
             WHERE t.estatus_usuario = TRUE
+              AND t.fecha_cierre >= %s AND t.fecha_cierre < %s
             {filtro_rol}
-            ORDER BY CASE t.estatus WHEN 'PEN' THEN 1 WHEN 'PRO' THEN 2 WHEN 'FIN' THEN 3 ELSE 4 END,
+            ORDER BY CASE t.estatus WHEN 'PEN' THEN 1 WHEN 'PRO' THEN 2
+                                    WHEN 'FIN' THEN 3 WHEN 'CAN' THEN 5 ELSE 4 END,
                      t.fecha_cierre DESC
-        """, [usuario_id])
+            LIMIT %s
+        """, [usuario_id, desde, hasta + timedelta(days=1), TOPE_FILAS])
         cols = ['id_ticket','titulo','area','dirigido_personal',
                 'estatus','fecha_creacion','fecha_cierre','descripcion',
                 'creador_nombre','creador_apellido','creador_materno','estatus_firmas','es_propio',
-                'es_mantenimiento','es_respaldo','es_cambio_pieza','id_respaldo','id_cambio']
+                'es_mantenimiento','es_respaldo','es_cambio_pieza','id_respaldo','id_cambio',
+                'numero_atencion','fk_usuario_ti','tecnico_nombre','tecnico_apellido',
+                'motivo_cancelacion']
         return [dict(zip(cols, r)) for r in cursor.fetchall()]
 
 @login_requerido
 def tickets_seguimiento(request):
+    desde, hasta = _ventana(request)
+    tecnicos = []
+    if request.session.get('usuario_rol_id') == 'ti1':
+        with connection.cursor() as cursor:
+            tecnicos = _tecnicos_ti(cursor)
+    tickets = _seguimiento_tickets(request)
     ctx = {
-        'tickets': _seguimiento_tickets(request),
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'rol':      request.session.get('usuario_rol', 'Usuario'),
-        'rol_id':   request.session.get('usuario_rol_id'),
-        'usuario_area': request.session.get('usuario_area', ''),
+        'tickets': tickets,
+        'tecnicos': tecnicos,
+        **_ctx_ventana(desde, hasta, len(tickets)),
     }
     return render(request, 'tickets/seguimiento.html', ctx)
 
@@ -504,7 +847,6 @@ def tickets_seguimiento_actualizacion(request):
     tickets = _seguimiento_tickets(request)
     tbody_html = render_to_string('tickets/_filas_seguimiento.html', {
         'tickets': tickets,
-        'rol_id': request.session.get('usuario_rol_id'),
     }, request=request)
     return JsonResponse({'tbody_html': tbody_html})
 
@@ -534,6 +876,161 @@ def ticket_atender(request, id_ticket):
     messages.success(request, f'Ticket #{id_ticket} marcado como en atención.')
     return redirect('tickets_seguimiento')
 
+@login_requerido
+@nivel_requerido('eliminar')
+def ticket_cancelar(request, id_ticket):
+    origen = 'tickets_seguimiento' if request.POST.get('origen') == 'seguimiento' else 'tickets_lista'
+    if request.method != 'POST':
+        return redirect(origen)
+    motivo = (request.POST.get('motivo', '') or '').strip()[:300]
+    if not motivo:
+        messages.error(request, 'Escribe el motivo de la cancelación.')
+        return redirect(origen)
+    usuario_id = request.session.get('usuario_id')
+    es_ti = request.session.get('usuario_rol_id') == 'ti1'
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT fk_usuario, estatus, titulo FROM ticket_usuario WHERE id_ticket = %s
+        """, [id_ticket])
+        row = cursor.fetchone()
+        if not row:
+            messages.error(request, 'El ticket no existe.')
+            return redirect(origen)
+        creador_id, estatus, titulo = row
+        if not es_ti and creador_id != usuario_id:
+            messages.error(request, 'No puedes cancelar un ticket que no es tuyo.')
+            return redirect(origen)
+        estados_permitidos = ('PEN', 'PRO') if es_ti else ('PEN',)
+        if estatus not in estados_permitidos:
+            messages.error(
+                request,
+                'Este ticket ya fue atendido y firmado, no se puede cancelar.' if estatus == 'FIN'
+                else 'Este ticket ya está cancelado.' if estatus == 'CAN'
+                else 'Este ticket ya está en atención; pide al área de T.I que lo cancele.')
+            return redirect(origen)
+        cursor.execute("""
+            UPDATE ticket_usuario
+            SET estatus='CAN', motivo_cancelacion=%s, fecha_cancelacion=%s,
+                fk_usuario_cancelo=%s, fecha_cierre=COALESCE(fecha_cierre, %s)
+            WHERE id_ticket=%s AND estatus=%s
+        """, [motivo, datetime.now(), usuario_id, datetime.now(), id_ticket, estatus])
+        if cursor.rowcount == 0:
+            messages.error(request, 'No se pudo cancelar: el ticket cambió de estado.')
+            return redirect(origen)
+        _bitacora(cursor, request, 'CANCELA', 'ticket_usuario', id_ticket, motivo)
+        if es_ti and creador_id != usuario_id:
+            _crear_notificacion(cursor, creador_id, id_ticket, 'CANCELADO',
+                                 f'T.I canceló tu ticket #{id_ticket}: {motivo}'[:200])
+        elif not es_ti:
+            cursor.execute("SELECT id_usuario FROM usuarios WHERE fk_rol='ti1' AND estatus='ACT'")
+            for (ti_id,) in cursor.fetchall():
+                _crear_notificacion(cursor, ti_id, id_ticket, 'CANCELADO',
+                                     f'El usuario canceló el ticket #{id_ticket}: {motivo}'[:200])
+    messages.success(request, f'Ticket #{id_ticket} cancelado.')
+    return redirect(origen)
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('modificar')
+def ticket_reabrir(request, id_ticket):
+    if request.method != 'POST':
+        return redirect('tickets_seguimiento')
+    motivo = (request.POST.get('motivo', '') or '').strip()[:300]
+    if not motivo:
+        messages.error(request, 'Escribe el motivo de la reapertura.')
+        return redirect('tickets_seguimiento')
+    usuario_ti_id = request.session.get('usuario_id')
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT estatus, fk_usuario, fk_equipo, fk_nombre_equipo
+            FROM ticket_usuario WHERE id_ticket = %s
+        """, [id_ticket])
+        row = cursor.fetchone()
+        if not row:
+            messages.error(request, 'El ticket no existe.')
+            return redirect('tickets_seguimiento')
+        estatus, creador_id, fk_equipo, fk_nombre_equipo = row
+        if estatus != 'FIN':
+            messages.error(request, 'Solo se puede reabrir un ticket ya cerrado y firmado.')
+            return redirect('tickets_seguimiento')
+        actual = _atencion_actual(cursor, id_ticket)
+        if not actual or actual[2] != 'FIN':
+            messages.error(request, 'La atención de este ticket no está cerrada.')
+            return redirect('tickets_seguimiento')
+        siguiente = (actual[1] or 1) + 1
+        cursor.execute("""
+            UPDATE ticket_usuario SET estatus='PRO', fecha_cierre=NULL
+            WHERE id_ticket=%s AND estatus='FIN'
+        """, [id_ticket])
+        if cursor.rowcount == 0:
+            messages.error(request, 'No se pudo reabrir: el ticket cambió de estado.')
+            return redirect('tickets_seguimiento')
+        cursor.execute("""
+            INSERT INTO seguimiento_ticket
+              (fk_ticket, fk_usuario_ti, estatus_firmas, fecha_creacion_atencion,
+               fk_equipo, fk_nombre_equipo, numero_atencion, motivo_reapertura,
+               fk_usuario_reabrio, fecha_reapertura)
+            VALUES (%s, %s, 'PEN', %s, %s, %s, %s, %s, %s, %s)
+        """, [id_ticket, usuario_ti_id, datetime.now(), fk_equipo, fk_nombre_equipo,
+              siguiente, motivo, usuario_ti_id, datetime.now()])
+        _bitacora(cursor, request, 'REABRE', 'ticket_usuario', id_ticket,
+                  f'Atención {siguiente}: {motivo}')
+        _crear_notificacion(cursor, creador_id, id_ticket, 'PROCESO',
+                             f'Tu ticket #{id_ticket} se reabrió: {motivo}'[:200])
+    messages.success(request, f'Ticket #{id_ticket} reabierto. Se registró la atención {siguiente}.')
+    return redirect('tickets_seguimiento')
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('modificar')
+def ticket_reasignar(request, id_ticket):
+    if request.method != 'POST':
+        return redirect('tickets_seguimiento')
+    nuevo_ti = (request.POST.get('fk_usuario_ti', '') or '').strip()[:5]
+    if not nuevo_ti:
+        messages.error(request, 'Selecciona al técnico que se hará cargo.')
+        return redirect('tickets_seguimiento')
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT id_usuario, nombre, apellido_paterno FROM usuarios
+            WHERE id_usuario = %s AND fk_rol = 'ti1' AND estatus = 'ACT'
+        """, [nuevo_ti])
+        tecnico = cursor.fetchone()
+        if not tecnico:
+            messages.error(request, 'El técnico seleccionado no está disponible.')
+            return redirect('tickets_seguimiento')
+        actual = _atencion_actual(cursor, id_ticket)
+        if not actual:
+            messages.error(request, 'Este ticket todavía no está en atención.')
+            return redirect('tickets_seguimiento')
+        if actual[2] != 'PEN':
+            messages.error(request, 'No se puede reasignar: la atención ya fue firmada.')
+            return redirect('tickets_seguimiento')
+        anterior = actual[3]
+        if anterior == nuevo_ti:
+            messages.error(request, 'Ese técnico ya tiene asignado el ticket.')
+            return redirect('tickets_seguimiento')
+        cursor.execute("""
+            UPDATE seguimiento_ticket SET fk_usuario_ti=%s
+            WHERE fk_ticket=%s AND id_atencion=%s AND estatus_firmas='PEN'
+        """, [nuevo_ti, id_ticket, actual[0]])
+        if cursor.rowcount == 0:
+            messages.error(request, 'No se pudo reasignar: la atención cambió de estado.')
+            return redirect('tickets_seguimiento')
+        nombre_nuevo = ' '.join(p for p in tecnico[1:3] if p)
+        _bitacora(cursor, request, 'REASIGNA', 'seguimiento_ticket', id_ticket,
+                  f'De {anterior} a {nuevo_ti}')
+        _crear_notificacion(cursor, nuevo_ti, id_ticket, 'PROCESO',
+                             f'Se te asignó la atención del ticket #{id_ticket}.')
+        if anterior and anterior != request.session.get('usuario_id'):
+            _crear_notificacion(cursor, anterior, id_ticket, 'PROCESO',
+                                 f'El ticket #{id_ticket} se reasignó a {nombre_nuevo}.'[:200])
+    messages.success(request, f'Ticket #{id_ticket} reasignado a {nombre_nuevo}.')
+    return redirect('tickets_seguimiento')
+
+
 def _puede_ver_atencion(request, id_ticket):
     if request.session.get('usuario_rol_id') == 'ti1':
         return True
@@ -544,9 +1041,8 @@ def _puede_ver_atencion(request, id_ticket):
 
 @login_requerido
 @nivel_requerido('consultar')
+@propietario_requerido(_ve_atencion)
 def atencion_datos(request, id_ticket):
-    if not _puede_ver_atencion(request, id_ticket):
-        return JsonResponse({'error': 'No encontrado'}, status=404)
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT s.diagnostico, s.solucion, s.observacion, s.tipo_ticket, s.lugar_actividad,
@@ -556,11 +1052,14 @@ def atencion_datos(request, id_ticket):
                    s.firma_ti IS NOT NULL,
                    t.titulo, t.descripcion, t.fk_nombre_equipo,
                    u.nombre, u.apellido_paterno, u.apellido_materno,
-                   s.es_mantenimiento, s.es_respaldo, s.es_cambio_pieza
+                   s.es_mantenimiento, s.es_respaldo, s.es_cambio_pieza,
+                   s.numero_atencion, s.motivo_reapertura
             FROM seguimiento_ticket s
             JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
             WHERE s.fk_ticket = %s
+            ORDER BY s.numero_atencion DESC
+            LIMIT 1
         """, [id_ticket])
         row = cursor.fetchone()
         if not row:
@@ -584,6 +1083,8 @@ def atencion_datos(request, id_ticket):
             'es_mantenimiento':   bool(row[17]),
             'es_respaldo':        bool(row[18]),
             'es_cambio_pieza':    bool(row[19]),
+            'numero_atencion':    row[20] or 1,
+            'motivo_reapertura':  row[21] or '',
         }
         if data['es_respaldo']:
             cursor.execute("""
@@ -617,19 +1118,24 @@ def atencion_datos(request, id_ticket):
 
 @login_requerido
 @nivel_requerido('consultar')
+@propietario_requerido(_ve_atencion)
 def atencion_imagen(request, id_ticket, n):
     from django.http import HttpResponse, Http404
-    if not _puede_ver_atencion(request, id_ticket):
-        raise Http404
     col = f'imagen_{n}'
     if col not in ('imagen_1', 'imagen_2', 'imagen_3', 'imagen_4'):
         raise Http404
     with connection.cursor() as cursor:
-        cursor.execute(f"SELECT {col} FROM seguimiento_ticket WHERE fk_ticket = %s", [id_ticket])
+        cursor.execute(f"""
+            SELECT {col} FROM seguimiento_ticket
+            WHERE fk_ticket = %s
+            ORDER BY numero_atencion DESC
+            LIMIT 1
+        """, [id_ticket])
         row = cursor.fetchone()
     if not row or row[0] is None:
         raise Http404
-    return HttpResponse(bytes(row[0]), content_type='image/jpeg')
+    datos = bytes(row[0])
+    return HttpResponse(datos, content_type=_tipo_imagen(datos))
 
 @login_requerido
 @rol_requerido('ti1')
@@ -637,11 +1143,11 @@ def atencion_imagen(request, id_ticket, n):
 def atencion_guardar(request, id_ticket):
     if request.method != 'POST':
         return redirect('tickets_seguimiento')
-    diagnostico     = request.POST.get('diagnostico', '').strip()
-    solucion        = request.POST.get('solucion', '').strip()
-    observacion     = request.POST.get('observacion', '').strip() or None
-    tipo_ticket     = request.POST.get('tipo_ticket', '').strip()
-    lugar_actividad = request.POST.get('lugar_actividad', '').strip()
+    diagnostico     = _texto(request, 'diagnostico', 1000)
+    solucion        = _texto(request, 'solucion', 1000)
+    observacion     = _texto(request, 'observacion', 1000) or None
+    tipo_ticket     = _texto(request, 'tipo_ticket', 20)
+    lugar_actividad = _texto(request, 'lugar_actividad', 20)
     firma_ti_json   = request.POST.get('firma_ti_json', '').strip()
     es_mantenimiento = request.POST.get('es_mantenimiento') == '1'
     es_respaldo      = request.POST.get('es_respaldo') == '1'
@@ -656,11 +1162,14 @@ def atencion_guardar(request, id_ticket):
     ], [diagnostico, solucion, observacion, tipo_ticket, lugar_actividad,
         es_mantenimiento, es_respaldo, es_cambio_pieza]
     for i in range(1, 5):
-        f = request.FILES.get(f'imagen_{i}')
-        if f:
+        datos, error = _leer_foto(request.FILES.get(f'imagen_{i}'))
+        if error:
+            messages.error(request, error)
+            return redirect('tickets_seguimiento')
+        if datos:
             sets.append(f'imagen_{i}=%s')
-            vals.append(f.read())
-    with connection.cursor() as cursor:
+            vals.append(datos)
+    with transaction.atomic(), connection.cursor() as cursor:
         usuario_ti_id = request.session.get('usuario_id')
         firma_obj = None
         if firma_ti_json:
@@ -668,10 +1177,14 @@ def atencion_guardar(request, id_ticket):
             sets.append('firma_ti=%s')
             vals.append(json_lib.dumps(firma_obj))
             sets.append("estatus_firmas='PTI'")
+        actual = _atencion_actual(cursor, id_ticket)
+        if not actual:
+            messages.error(request, 'No se pudo guardar (el ticket no está en atención).')
+            return redirect('tickets_seguimiento')
         cursor.execute(f"""
             UPDATE seguimiento_ticket SET {', '.join(sets)}
-            WHERE fk_ticket=%s AND estatus_firmas='PEN'
-        """, vals + [id_ticket])
+            WHERE fk_ticket=%s AND id_atencion=%s AND estatus_firmas='PEN'
+        """, vals + [id_ticket, actual[0]])
         if cursor.rowcount == 0:
             messages.error(request, 'No se pudo guardar (el registro ya fue firmado o no existe).')
             return redirect('tickets_seguimiento')
@@ -725,7 +1238,7 @@ def atencion_guardar(request, id_ticket):
 def firma_usuario_guardar(request, id_ticket):
     if request.method != 'POST':
         return redirect('tickets_seguimiento')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SELECT fk_usuario, titulo FROM ticket_usuario WHERE id_ticket = %s", [id_ticket])
         row = cursor.fetchone()
         if not row or row[0] != request.session.get('usuario_id'):
@@ -739,13 +1252,17 @@ def firma_usuario_guardar(request, id_ticket):
         usuario_id = request.session.get('usuario_id')
         firma_obj = _firma_obj(cursor, usuario_id, firma_usuario_json)
         firma_json = json_lib.dumps(firma_obj)
+        actual = _atencion_actual(cursor, id_ticket)
+        if not actual:
+            messages.error(request, 'No se pudo firmar (el ticket no está listo para tu firma).')
+            return redirect('tickets_seguimiento')
         cursor.execute("""
             UPDATE seguimiento_ticket
             SET firma_usuario=%s, estatus_firmas='FIN', fecha_cierre_atencion=%s
-            WHERE fk_ticket=%s AND estatus_firmas='PTI'
+            WHERE fk_ticket=%s AND id_atencion=%s AND estatus_firmas='PTI'
             RETURNING fk_usuario_ti, es_mantenimiento, es_respaldo, es_cambio_pieza,
                       diagnostico, solucion, lugar_actividad
-        """, [firma_json, datetime.now(), id_ticket])
+        """, [firma_json, datetime.now(), id_ticket, actual[0]])
         resultado = cursor.fetchone()
         if not resultado:
             messages.error(request, 'No se pudo firmar (el ticket no está listo para tu firma).')
@@ -855,6 +1372,95 @@ def _datos_solicitante(cursor, fk_ticket, fk_usuario_solicitante):
         'cargo': fila[6] or '',
     }
 
+COLUMNAS_IMAGEN = ('imagen_1', 'imagen_2', 'imagen_3', 'imagen_4')
+
+
+@login_requerido
+def mantenimiento_imagen(request, id_mantenimiento, n):
+    from django.http import HttpResponse, Http404
+    col = f'imagen_{n}'
+    if col not in COLUMNAS_IMAGEN:
+        raise Http404
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT {col}, fk_equipo FROM atencion_mantenimiento_independiente
+            WHERE id_mantenimiento = %s
+        """, [id_mantenimiento])
+        row = cursor.fetchone()
+    if not row or row[0] is None:
+        raise Http404
+    if not _puede_ver_servicio_independiente(request, row[1]):
+        raise Http404
+    datos = bytes(row[0])
+    return HttpResponse(datos, content_type=_tipo_imagen(datos))
+
+
+def _urls_evidencia(cursor, tabla, campo_id, id_registro, nombre_ruta, orden=''):
+    from django.urls import reverse
+    cursor.execute(f"""
+        SELECT imagen_1 IS NOT NULL, imagen_2 IS NOT NULL,
+               imagen_3 IS NOT NULL, imagen_4 IS NOT NULL
+        FROM {tabla} WHERE {campo_id} = %s {orden}
+    """, [id_registro])
+    row = cursor.fetchone()
+    if not row:
+        return []
+    return [reverse(nombre_ruta, args=[id_registro, n])
+            for n, tiene in enumerate(row, start=1) if tiene]
+
+
+CAMPOS_MANTENIMIENTO = (
+    ('fk_equipo',       'Equipo'),
+    ('lugar_actividad', 'Lugar de Actividad'),
+    ('descripcion',     'Descripción de lo realizado'),
+    ('diagnostico',     'Diagnóstico'),
+    ('solucion',        'Solución'),
+    ('observaciones',   'Observaciones'),
+    ('firma_ti_json',   'Tu firma'),
+)
+
+CAMPOS_PIEZA_HALLAZGO = (
+    ('hallazgo_descripcion', 'Descripción de la pieza', 200),
+    ('hallazgo_marca',       'Marca de la pieza',       100),
+    ('hallazgo_modelo',      'Modelo de la pieza',      100),
+    ('hallazgo_serie',       'N° de Serie de la pieza', 100),
+)
+
+CAMPOS_PIEZA = (('descripcion', 200), ('marca', 100), ('modelo', 100), ('numero_serie', 100))
+
+MSG_PIEZA_INCOMPLETA = ('Cada pieza debe llevar cantidad, descripción, marca, '
+                        'modelo y número de serie.')
+
+
+def _normalizar_piezas(piezas):
+    """Limpia la lista de piezas que llega del formulario y devuelve las que
+    sirven junto al número de las que quedaron a medias. Una fila que se agregó
+    y nunca se llenó se descarta sin más; una a medio capturar se cuenta como
+    incompleta, porque el reporte que después firma el usuario no puede salir
+    con una pieza sin identificar."""
+    validas, incompletas = [], 0
+    if not isinstance(piezas, list):
+        return validas, 1
+    for pieza in piezas:
+        if not isinstance(pieza, dict):
+            incompletas += 1
+            continue
+        valores = {campo: str(pieza.get(campo) or '').strip()[:tope]
+                   for campo, tope in CAMPOS_PIEZA}
+        if not any(valores.values()):
+            continue
+        try:
+            cantidad = int(pieza.get('cantidad') or 0)
+        except (TypeError, ValueError):
+            cantidad = 0
+        if cantidad < 1 or not all(valores.values()):
+            incompletas += 1
+            continue
+        valores['cantidad'] = cantidad
+        validas.append(valores)
+    return validas, incompletas
+
+
 @login_requerido
 @rol_requerido('ti1')
 @nivel_requerido('crear')
@@ -864,13 +1470,38 @@ def servicio_mantenimiento_guardar(request):
     fk_equipo        = request.POST.get('fk_equipo', '').strip() or None
     fk_nombre_equipo = request.POST.get('fk_nombre_equipo', '').strip() or None
     lugar_actividad  = request.POST.get('lugar_actividad', '').strip() or None
-    descripcion      = request.POST.get('descripcion', '').strip()
-    observaciones    = request.POST.get('observaciones', '').strip() or None
+    descripcion      = _texto(request, 'descripcion', 500)
+    diagnostico      = _texto(request, 'diagnostico', 1000)
+    solucion         = _texto(request, 'solucion', 1000)
+    observaciones    = _texto(request, 'observaciones', 500) or None
     firma_ti_json    = request.POST.get('firma_ti_json', '').strip()
-    hallazgo         = request.POST.get('hallazgo_pieza_pendiente', '').strip() or None
-    if not descripcion or not firma_ti_json:
-        messages.error(request, 'La descripción y tu firma son obligatorias.')
+    hallazgo         = _texto(request, 'hallazgo_pieza_pendiente', 500) or None
+    pieza_hallazgo   = {campo: _texto(request, campo, tope)
+                        for campo, _, tope in CAMPOS_PIEZA_HALLAZGO}
+    capturados = {
+        'fk_equipo': fk_equipo, 'lugar_actividad': lugar_actividad,
+        'descripcion': descripcion, 'diagnostico': diagnostico, 'solucion': solucion,
+        'observaciones': observaciones, 'firma_ti_json': firma_ti_json,
+    }
+    faltantes = [etiqueta for campo, etiqueta in CAMPOS_MANTENIMIENTO if not capturados[campo]]
+    hay_hallazgo = bool(hallazgo) or any(pieza_hallazgo.values())
+    if hay_hallazgo:
+        faltantes += [etiqueta for campo, etiqueta, _ in CAMPOS_PIEZA_HALLAZGO
+                      if not pieza_hallazgo[campo]]
+    if faltantes:
+        messages.error(request, 'Faltan campos obligatorios: ' + ', '.join(faltantes) + '.')
         return redirect('mantenimientos_lista')
+    if hay_hallazgo and not hallazgo:
+        detalle = ' · '.join(pieza_hallazgo[campo] for campo
+                             in ('hallazgo_marca', 'hallazgo_modelo', 'hallazgo_serie'))
+        hallazgo = f"{pieza_hallazgo['hallazgo_descripcion']} ({detalle})"[:500]
+    fotos = []
+    for i in range(1, 5):
+        datos, error = _leer_foto(request.FILES.get(f'imagen_{i}'))
+        if error:
+            messages.error(request, error)
+            return redirect('mantenimientos_lista')
+        fotos.append(datos)
     usuario_ti_id = request.session.get('usuario_id')
     with connection.cursor() as cursor:
         firma_obj = _firma_obj(cursor, usuario_ti_id, firma_ti_json)
@@ -882,21 +1513,23 @@ def servicio_mantenimiento_guardar(request):
                 cursor, None, usuario_ti_id, fk_equipo, fk_nombre_equipo, date_type.today(),
                 'HALLAZGO_MANTENIMIENTO',
                 piezas_danadas=[{
-                    'descripcion': request.POST.get('hallazgo_descripcion', ''),
-                    'marca': request.POST.get('hallazgo_marca', ''),
-                    'modelo': request.POST.get('hallazgo_modelo', ''),
-                    'numero_serie': request.POST.get('hallazgo_serie', ''),
+                    'descripcion': pieza_hallazgo['hallazgo_descripcion'],
+                    'marca': pieza_hallazgo['hallazgo_marca'],
+                    'modelo': pieza_hallazgo['hallazgo_modelo'],
+                    'numero_serie': pieza_hallazgo['hallazgo_serie'],
                 }], piezas_nuevas=[], estatus_inicial='ABIERTO')
         cursor.execute("""
             INSERT INTO atencion_mantenimiento_independiente
               (fk_usuario_ti, fk_equipo, fk_nombre_equipo, lugar_actividad, descripcion, observaciones,
                hallazgo_pieza_pendiente, fk_cambio_generado, firma_ti, estatus_firmas,
-               fecha_creacion, fecha_cierre)
-            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+               fecha_creacion, fecha_cierre, imagen_1, imagen_2, imagen_3, imagen_4,
+               diagnostico, solucion)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
             RETURNING id_mantenimiento
         """, [usuario_ti_id, fk_equipo, fk_nombre_equipo, lugar_actividad, descripcion, observaciones,
               hallazgo, fk_cambio_generado, json_lib.dumps(firma_obj), estatus, datetime.now(),
-              datetime.now() if estatus == 'FIN' else None])
+              datetime.now() if estatus == 'FIN' else None,
+              fotos[0], fotos[1], fotos[2], fotos[3], diagnostico, solucion])
         id_mant = cursor.fetchone()[0]
         _registrar_actividad(cursor, f'Mantenimiento independiente — {fk_nombre_equipo or "Equipo"}',
                               descripcion, date_type.today(), observaciones, usuario_ti_id,
@@ -992,17 +1625,26 @@ def servicio_cambio_pieza_guardar(request):
         piezas_nuevas  = json_lib.loads(request.POST.get('piezas_nuevas_json', '[]'))
     except (json_lib.JSONDecodeError, TypeError):
         piezas_danadas, piezas_nuevas = [], []
-    if not fecha_cambio_str or not firma_ti_json or (not piezas_danadas and not piezas_nuevas):
-        messages.error(request, 'La fecha, tu firma y al menos una pieza son obligatorias.')
+    danadas, incompletas_danadas = _normalizar_piezas(piezas_danadas)
+    nuevas, incompletas_nuevas = _normalizar_piezas(piezas_nuevas)
+    if incompletas_danadas or incompletas_nuevas:
+        messages.error(request, MSG_PIEZA_INCOMPLETA)
         return redirect('cambios_pieza_lista')
-    fecha_cambio = datetime.strptime(fecha_cambio_str, '%Y-%m-%d').date()
+    if not fk_equipo or not fecha_cambio_str or not firma_ti_json or (not danadas and not nuevas):
+        messages.error(request, 'El equipo, la fecha, tu firma y al menos una pieza son obligatorios.')
+        return redirect('cambios_pieza_lista')
+    try:
+        fecha_cambio = datetime.strptime(fecha_cambio_str, '%Y-%m-%d').date()
+    except ValueError:
+        messages.error(request, 'La fecha del cambio no es válida.')
+        return redirect('cambios_pieza_lista')
     usuario_ti_id = request.session.get('usuario_id')
     with connection.cursor() as cursor:
         firma_obj = _firma_obj(cursor, usuario_ti_id, firma_ti_json)
         destinatario = _equipo_usuario_asignado_id(cursor, fk_equipo)
         estatus = 'PTI' if destinatario else 'FIN'
         id_cambio = _guardar_cambio_pieza(cursor, None, usuario_ti_id, fk_equipo, fk_nombre_equipo,
-                                           fecha_cambio, 'INDEPENDIENTE', piezas_danadas, piezas_nuevas,
+                                           fecha_cambio, 'INDEPENDIENTE', danadas, nuevas,
                                            firma_obj, estatus_inicial=estatus)
         if estatus == 'FIN':
             cursor.execute("UPDATE atencion_cambio_pieza SET fecha_cierre=%s WHERE id_cambio=%s",
@@ -1024,10 +1666,10 @@ _TABLA_SERVICIO = {
 }
 _ETIQUETA_SERVICIO = {'mantenimiento': 'Mantenimiento', 'respaldo': 'Respaldo', 'cambio_pieza': 'Cambio de Pieza'}
 
-@login_requerido
-@nivel_requerido('consultar')
-def historial_mi_equipo(request):
-    usuario_id = request.session.get('usuario_id')
+def _registros_mi_equipo(usuario_id):
+    """Servicios de los equipos que resguarda el usuario, lo mas reciente
+    primero. `firmable_aqui` distingue los que se firman en esta pantalla de
+    los que nacieron de un ticket y se firman alla."""
     registros = []
     with connection.cursor() as cursor:
         equipos = _equipos_de_usuario(cursor, usuario_id)
@@ -1064,34 +1706,48 @@ def historial_mi_equipo(request):
                                    'estatus': estatus, 'fecha': fecha, 'firmable_aqui': fk_ticket is None,
                                    'fk_ticket': fk_ticket})
         registros.sort(key=lambda r: r['fecha'] or datetime.min, reverse=True)
-    ctx = {
-        'registros': registros,
-        'sin_equipos': not ids_equipo if 'ids_equipo' in locals() else True,
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
-    }
-    return render(request, 'servicios/historial_equipo.html', ctx)
+    return registros, not ids_equipo
+
 
 @login_requerido
 @nivel_requerido('consultar')
+def historial_mi_equipo(request):
+    registros, sin_equipos = _registros_mi_equipo(request.session.get('usuario_id'))
+    return render(request, 'servicios/historial_equipo.html', {
+        'registros': registros,
+        'sin_equipos': sin_equipos,
+    })
+
+
+@login_requerido
+@nivel_requerido('consultar')
+def historial_mi_equipo_actualizacion(request):
+    registros, sin_equipos = _registros_mi_equipo(request.session.get('usuario_id'))
+    return _respuesta_filas(request, 'servicios/_filas_mi_equipo.html', {
+        'registros': registros,
+        'sin_equipos': sin_equipos,
+    })
+
+@login_requerido
+@nivel_requerido('consultar')
+@propietario_requerido(_ve_servicio)
 def historial_mi_equipo_datos(request, tipo, id_registro):
-    if tipo not in _TABLA_SERVICIO:
-        return JsonResponse({'error': 'Tipo inválido'}, status=404)
     tabla, campo_id, campo_estatus = _TABLA_SERVICIO[tipo]
     with connection.cursor() as cursor:
         if tipo == 'mantenimiento':
             cursor.execute(f"""
-                SELECT descripcion, observaciones, hallazgo_pieza_pendiente, fk_nombre_equipo, {campo_estatus}
+                SELECT descripcion, observaciones, hallazgo_pieza_pendiente, fk_nombre_equipo,
+                       {campo_estatus}, diagnostico, solucion
                 FROM {tabla} WHERE {campo_id} = %s
             """, [id_registro])
             row = cursor.fetchone()
             if not row:
                 return JsonResponse({'error': 'No encontrado'}, status=404)
             data = {'descripcion': row[0], 'observaciones': row[1], 'hallazgo': row[2],
-                    'equipo': row[3], 'estatus': row[4]}
+                    'equipo': row[3], 'estatus': row[4],
+                    'diagnostico': row[5], 'solucion': row[6],
+                    'evidencias': _urls_evidencia(cursor, tabla, campo_id, id_registro,
+                                                  'mantenimiento_imagen')}
         elif tipo == 'respaldo':
             cursor.execute(f"""
                 SELECT tipo_solicitud, tipo_fuente_datos, archivos_respaldar, fk_nombre_equipo, {campo_estatus}
@@ -1155,10 +1811,7 @@ def historial_mi_equipo_firmar(request, tipo, id_registro):
 
 # --- Refaccionamientos Pendientes (T.I): cambios de pieza abiertos desde un hallazgo ---
 
-@login_requerido
-@rol_requerido('ti1')
-@nivel_requerido('consultar')
-def mantenimientos_lista(request):
+def _registros_mantenimientos():
     """Todos los mantenimientos de todos los equipos: los que nacieron de un
     ticket (seguimiento_ticket.es_mantenimiento) y los independientes."""
     registros = []
@@ -1182,18 +1835,28 @@ def mantenimientos_lista(request):
         for id_m, equipo, resumen, estatus, fecha, *tec in cursor.fetchall():
             registros.append({'origen': 'independiente', 'id': id_m, 'equipo': equipo, 'resumen': resumen,
                                'estatus': estatus, 'fecha': fecha, 'tecnico': ' '.join(p for p in tec if p)})
-        equipos = _equipos_activos(cursor)
     registros.sort(key=lambda r: r['fecha'] or datetime.min, reverse=True)
-    ctx = {
-        'registros': registros,
+    return registros
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def mantenimientos_lista(request):
+    with connection.cursor() as cursor:
+        equipos = _equipos_activos(cursor)
+    return render(request, 'servicios/mantenimientos.html', {
+        'registros': _registros_mantenimientos(),
         'equipos': equipos,
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
-    }
-    return render(request, 'servicios/mantenimientos.html', ctx)
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def mantenimientos_actualizacion(request):
+    return _respuesta_filas(request, 'servicios/_filas_mantenimientos.html',
+                            {'registros': _registros_mantenimientos()})
 
 @login_requerido
 @rol_requerido('ti1')
@@ -1207,6 +1870,8 @@ def mantenimiento_consultar_datos(request, origen, id_registro):
                 FROM seguimiento_ticket s
                 LEFT JOIN usuarios ti ON ti.id_usuario = s.fk_usuario_ti
                 WHERE s.fk_ticket = %s
+                ORDER BY s.numero_atencion DESC
+                LIMIT 1
             """, [id_registro])
             row = cursor.fetchone()
             if not row:
@@ -1215,10 +1880,14 @@ def mantenimiento_consultar_datos(request, origen, id_registro):
                 'equipo': row[0], 'lugar_actividad': row[1],
                 'diagnostico': row[2], 'solucion': row[3], 'observacion': row[4],
                 'tecnico': ' '.join(p for p in row[5:8] if p),
+                'evidencias': _urls_evidencia(
+                    cursor, 'seguimiento_ticket', 'fk_ticket', id_registro,
+                    'atencion_imagen', 'ORDER BY numero_atencion DESC LIMIT 1'),
             })
         cursor.execute("""
             SELECT m.fk_nombre_equipo, m.lugar_actividad, m.descripcion, m.observaciones,
-                   m.hallazgo_pieza_pendiente, ti.nombre, ti.apellido_paterno, ti.apellido_materno
+                   m.hallazgo_pieza_pendiente, ti.nombre, ti.apellido_paterno, ti.apellido_materno,
+                   m.diagnostico, m.solucion
             FROM atencion_mantenimiento_independiente m
             LEFT JOIN usuarios ti ON ti.id_usuario = m.fk_usuario_ti
             WHERE m.id_mantenimiento = %s
@@ -1229,13 +1898,14 @@ def mantenimiento_consultar_datos(request, origen, id_registro):
         return JsonResponse({
             'equipo': row[0], 'lugar_actividad': row[1],
             'descripcion': row[2], 'observaciones': row[3], 'hallazgo': row[4],
+            'diagnostico': row[8], 'solucion': row[9],
             'tecnico': ' '.join(p for p in row[5:8] if p),
+            'evidencias': _urls_evidencia(
+                cursor, 'atencion_mantenimiento_independiente', 'id_mantenimiento',
+                id_registro, 'mantenimiento_imagen'),
         })
 
-@login_requerido
-@rol_requerido('ti1')
-@nivel_requerido('consultar')
-def respaldos_lista(request):
+def _registros_respaldos():
     """Todos los respaldos de todos los equipos (de ticket o independientes:
     ambos viven en la misma tabla, fk_ticket queda NULL en los independientes)."""
     with connection.cursor() as cursor:
@@ -1252,24 +1922,31 @@ def respaldos_lista(request):
             'resumen': r[4] or 'Respaldo de información', 'estatus': r[5], 'fecha': r[6],
             'tecnico': ' '.join(p for p in r[7:10] if p),
         } for r in cursor.fetchall()]
-        equipos = _equipos_activos(cursor)
-        usuarios = _usuarios_activos(cursor)
-    ctx = {
-        'registros': registros,
-        'equipos': equipos,
-        'usuarios': usuarios,
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
-    }
-    return render(request, 'servicios/respaldos.html', ctx)
+    return registros
+
 
 @login_requerido
 @rol_requerido('ti1')
 @nivel_requerido('consultar')
-def cambios_pieza_lista(request):
+def respaldos_lista(request):
+    with connection.cursor() as cursor:
+        equipos = _equipos_activos(cursor)
+        usuarios = _usuarios_activos(cursor)
+    return render(request, 'servicios/respaldos.html', {
+        'registros': _registros_respaldos(),
+        'equipos': equipos,
+        'usuarios': usuarios,
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def respaldos_actualizacion(request):
+    return _respuesta_filas(request, 'servicios/_filas_respaldos.html',
+                            {'registros': _registros_respaldos()})
+
+def _registros_cambios_pieza():
     """Todos los cambios de pieza de todos los equipos — incluye los que
     quedaron ABIERTOS por un hallazgo de mantenimiento, pendientes de refacción."""
     with connection.cursor() as cursor:
@@ -1284,17 +1961,27 @@ def cambios_pieza_lista(request):
             'id': r[0], 'fk_ticket': r[1], 'equipo': r[2], 'origen': r[3], 'estatus': r[4], 'fecha': r[5],
             'tecnico': ' '.join(p for p in r[6:9] if p),
         } for r in cursor.fetchall()]
+    return registros
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def cambios_pieza_lista(request):
+    with connection.cursor() as cursor:
         equipos = _equipos_activos(cursor)
-    ctx = {
-        'registros': registros,
+    return render(request, 'servicios/cambios_pieza.html', {
+        'registros': _registros_cambios_pieza(),
         'equipos': equipos,
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
-    }
-    return render(request, 'servicios/cambios_pieza.html', ctx)
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def cambios_pieza_actualizacion(request):
+    return _respuesta_filas(request, 'servicios/_filas_cambios_pieza.html',
+                            {'registros': _registros_cambios_pieza()})
 
 @login_requerido
 @rol_requerido('ti1')
@@ -1435,11 +2122,16 @@ def refaccionamiento_completar(request, id_cambio):
         piezas_nuevas = json_lib.loads(request.POST.get('piezas_nuevas_json', '[]'))
     except (json_lib.JSONDecodeError, TypeError):
         piezas_nuevas = []
+    piezas_danadas, incompletas_danadas = _normalizar_piezas(piezas_danadas)
+    piezas_nuevas, incompletas_nuevas = _normalizar_piezas(piezas_nuevas)
+    if incompletas_danadas or incompletas_nuevas:
+        messages.error(request, MSG_PIEZA_INCOMPLETA)
+        return redirect('cambios_pieza_lista')
     if not (piezas_danadas or piezas_nuevas):
         messages.error(request, 'Indica al menos una pieza (dañada o nueva) para guardar.')
         return redirect('cambios_pieza_lista')
     usuario_ti_id = request.session.get('usuario_id')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SELECT fk_equipo, fk_nombre_equipo, estatus, fk_ticket FROM atencion_cambio_pieza WHERE id_cambio = %s", [id_cambio])
         row = cursor.fetchone()
         if not row or row[2] != 'ABIERTO':
@@ -1479,11 +2171,6 @@ def refaccionamiento_completar(request, id_cambio):
 @nivel_requerido('consultar')
 def reporte_actividades_vista(request):
     ctx = {
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
     }
     return render(request, 'servicios/reporte_actividades.html', ctx)
 
@@ -1532,6 +2219,7 @@ def reporte_actividades_documento(request):
     return render(request, 'servicios/reporte_actividades_doc.html', ctx)
 
 @login_requerido
+@rol_requerido('ti1')
 @nivel_requerido('exportar')
 def reporte_actividades_documento_pdf(request):
     from django.conf import settings
@@ -1544,6 +2232,7 @@ def reporte_actividades_documento_pdf(request):
     try:
         pdf_bytes = _generar_pdf(url, cookie_nombre, cookie_valor, origen)
     except Exception:
+        log.exception('fallo al generar el PDF')
         messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
         return redirect('reporte_actividades')
     from django.http import HttpResponse
@@ -1552,41 +2241,84 @@ def reporte_actividades_documento_pdf(request):
     response['Cache-Control'] = 'no-store'
     return response
 
-@login_requerido
-@nivel_requerido('consultar')
-def reporte_mantenimiento(request, id_ticket):
+REPORTE_CODIGO = 'F-CECSA-ST-06'
+REPORTE_TITULO = 'FORMATO DE REPORTE DE MANTENIMIENTO Y ATENCIÓN A EQUIPOS'
+REPORTE_ACCION = 'SE REALIZA MANTENIMIENTO Y/O ATENCIÓN TÉCNICA AL EQUIPO DE COMPUTO'
+REPORTE_REVISION = '05 JULIO 2026'
+
+FORMATOS_REPORTE = {
+    'mantenimiento': {
+        'pestana': 'Reporte de Mantenimiento',
+        'archivo': 'reporte-mantenimiento',
+        'ruta':    'reporte_mantenimiento',
+        'ruta_pdf': 'reporte_mantenimiento_pdf',
+    },
+    'atencion': {
+        'pestana': 'Reporte de Atención',
+        'archivo': 'reporte-atencion',
+        'ruta':    'reporte_atencion',
+        'ruta_pdf': 'reporte_atencion_pdf',
+    },
+}
+
+
+def _atencion_para_reporte(cursor, id_ticket, atencion):
+    cursor.execute("""
+        SELECT s.lugar_actividad, s.fecha_cierre_atencion, s.tipo_ticket,
+               s.fk_nombre_equipo, s.diagnostico, s.solucion, s.observacion,
+               s.imagen_1 IS NOT NULL, s.imagen_2 IS NOT NULL,
+               s.imagen_3 IS NOT NULL, s.imagen_4 IS NOT NULL,
+               s.estatus_firmas,
+               t.descripcion,
+               uc.nombre, uc.apellido_paterno, uc.apellido_materno,
+               ti.nombre, ti.apellido_paterno, ti.apellido_materno,
+               s.firma_ti, s.es_mantenimiento, s.numero_atencion,
+               s.es_respaldo, s.es_cambio_pieza
+        FROM seguimiento_ticket s
+        JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
+        LEFT JOIN usuarios uc ON uc.id_usuario = t.fk_usuario
+        LEFT JOIN usuarios ti ON ti.id_usuario = s.fk_usuario_ti
+        WHERE s.fk_ticket = %s
+          AND (%s IS NULL OR s.numero_atencion = %s)
+        ORDER BY (s.estatus_firmas = 'FIN') DESC, s.numero_atencion DESC
+        LIMIT 1
+    """, [id_ticket, atencion, atencion])
+    return cursor.fetchone()
+
+
+def _reporte_ticket(request, id_ticket, clave):
     import json as json_lib
+    from django.urls import reverse
     if not _puede_ver_atencion(request, id_ticket):
         messages.error(request, 'No tienes permiso para ver este reporte.')
         return redirect('tickets_seguimiento')
+    try:
+        atencion = int(request.GET['atencion'])
+    except (KeyError, ValueError):
+        atencion = None
     with connection.cursor() as cursor:
-        cursor.execute("""
-            SELECT s.lugar_actividad, s.fecha_cierre_atencion, s.tipo_ticket,
-                   s.fk_nombre_equipo, s.diagnostico, s.solucion, s.observacion,
-                   s.imagen_1 IS NOT NULL, s.imagen_2 IS NOT NULL,
-                   s.imagen_3 IS NOT NULL, s.imagen_4 IS NOT NULL,
-                   s.estatus_firmas,
-                   t.descripcion,
-                   uc.nombre, uc.apellido_paterno, uc.apellido_materno,
-                   ti.nombre, ti.apellido_paterno, ti.apellido_materno,
-                   s.firma_ti, s.es_mantenimiento
-            FROM seguimiento_ticket s
-            JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
-            LEFT JOIN usuarios uc ON uc.id_usuario = t.fk_usuario
-            LEFT JOIN usuarios ti ON ti.id_usuario = s.fk_usuario_ti
-            WHERE s.fk_ticket = %s
-        """, [id_ticket])
-        row = cursor.fetchone()
+        row = _atencion_para_reporte(cursor, id_ticket, atencion)
+        evidencias = _urls_evidencia(
+            cursor, 'seguimiento_ticket', 'fk_ticket', id_ticket, 'atencion_imagen',
+            'ORDER BY numero_atencion DESC LIMIT 1') if row else []
     if not row or row[11] != 'FIN':
         messages.error(request, 'El reporte solo está disponible cuando el ticket ya fue firmado por ambas partes.')
         return redirect('tickets_seguimiento')
-    if not row[20]:
+    con_servicio = bool(row[20]) or bool(row[22]) or bool(row[23])
+    if clave == 'mantenimiento' and not row[20]:
         messages.error(request, 'Este ticket no tiene marcado Mantenimiento, no genera este reporte.')
+        return redirect('tickets_seguimiento')
+    if clave == 'atencion' and con_servicio:
+        messages.error(request, 'Este ticket tiene un reporte de servicio específico; consúltalo desde ahí.')
         return redirect('tickets_seguimiento')
     firma_ti_data = row[19]
     if isinstance(firma_ti_data, str):
         firma_ti_data = json_lib.loads(firma_ti_data)
     firma_ti_trazos = firma_ti_data.get('firma', []) if isinstance(firma_ti_data, dict) else []
+    formato = FORMATOS_REPORTE[clave]
+    url_pdf = reverse(formato['ruta_pdf'], args=[id_ticket])
+    if atencion is not None:
+        url_pdf += f'?atencion={atencion}'
     ctx = {
         'id_ticket': id_ticket,
         'lugar_actividad': row[0],
@@ -1606,12 +2338,61 @@ def reporte_mantenimiento(request, id_ticket):
         'firma_ti_json': json_lib.dumps(firma_ti_trazos),
         'tecnico_nombre': ' '.join(p for p in row[16:19] if p),
         'es_ti': request.session.get('usuario_rol_id') == 'ti1',
+        'numero_atencion': row[21] or 1,
+        'evidencias': evidencias,
+        'reporte_codigo':   REPORTE_CODIGO,
+        'reporte_titulo':   REPORTE_TITULO,
+        'reporte_revision': REPORTE_REVISION,
+        'reporte_accion':   REPORTE_ACCION,
+        'reporte_pestana': formato['pestana'],
+        'reporte_url_pdf': url_pdf,
     }
     return render(request, 'tickets/reporte.html', ctx)
 
+
+@login_requerido
+@nivel_requerido('consultar')
+def reporte_mantenimiento(request, id_ticket):
+    return _reporte_ticket(request, id_ticket, 'mantenimiento')
+
+
+@login_requerido
+@nivel_requerido('consultar')
+def reporte_atencion(request, id_ticket):
+    return _reporte_ticket(request, id_ticket, 'atencion')
+
 _pdf_cola = None
 _pdf_cola_lock = None
-_pdf_cache = {} 
+PDF_TRABAJADORES = int(os.environ.get('PDF_TRABAJADORES', '2'))
+PDF_CACHE_MAX = 40
+
+_pdf_cache = OrderedDict()
+_pdf_cache_lock = threading.Lock()
+
+
+def _pdf_guardar(clave, contenido):
+    """Tope al número de PDF en memoria: el diccionario crecía sin límite y
+    cada reporte generado se quedaba hasta reiniciar el servidor. Descarta
+    el menos usado recientemente."""
+    with _pdf_cache_lock:
+        _pdf_cache[clave] = contenido
+        _pdf_cache.move_to_end(clave)
+        while len(_pdf_cache) > PDF_CACHE_MAX:
+            _pdf_cache.popitem(last=False)
+
+
+def _pdf_leer(clave):
+    with _pdf_cache_lock:
+        contenido = _pdf_cache.get(clave)
+        if contenido is not None:
+            _pdf_cache.move_to_end(clave)
+    return contenido
+
+
+def _pdf_olvidar(filtro):
+    with _pdf_cache_lock:
+        for k in [k for k in _pdf_cache if filtro(k)]:
+            _pdf_cache.pop(k, None)
 
 def _pdf_trabajador(cola):
     from playwright.sync_api import sync_playwright
@@ -1649,7 +2430,8 @@ def _generar_pdf(url, cookie_nombre, cookie_valor, origen):
     with _pdf_cola_lock:
         if _pdf_cola is None:
             _pdf_cola = queue.Queue()
-            threading.Thread(target=_pdf_trabajador, args=(_pdf_cola,), daemon=True).start()
+            for _ in range(PDF_TRABAJADORES):
+                threading.Thread(target=_pdf_trabajador, args=(_pdf_cola,), daemon=True).start()
     trabajo = {
         'url': url, 'cookie_nombre': cookie_nombre, 'cookie_valor': cookie_valor,
         'origen': origen, 'pdf': None, 'error': None, 'listo': threading.Event(),
@@ -1661,60 +2443,95 @@ def _generar_pdf(url, cookie_nombre, cookie_valor, origen):
         raise trabajo['error']
     return trabajo['pdf']
 
-@login_requerido
-def reporte_mantenimiento_pdf(request, id_ticket):
+def _reporte_ticket_pdf(request, id_ticket, clave):
     import os
     from django.conf import settings
     from django.urls import reverse
     from django.http import HttpResponse
     from django.template.loader import get_template
+    formato = FORMATOS_REPORTE[clave]
     if not _puede_ver_atencion(request, id_ticket):
         messages.error(request, 'No tienes permiso para ver este reporte.')
         return redirect('tickets_seguimiento')
     if not _niveles_sesion(request).get('exportar'):
         messages.error(request, 'Sin nivel de acceso para descargar o imprimir el reporte.')
-        return redirect('reporte_mantenimiento', id_ticket=id_ticket)
+        return redirect(formato['ruta'], id_ticket=id_ticket)
     try:
         from playwright.sync_api import sync_playwright  # noqa: F401
     except ImportError:
         messages.error(request, 'Playwright no está instalado en el servidor.')
-        return redirect('reporte_mantenimiento', id_ticket=id_ticket)
+        return redirect(formato['ruta'], id_ticket=id_ticket)
+    try:
+        atencion = int(request.GET['atencion'])
+    except (KeyError, ValueError):
+        atencion = None
+    with connection.cursor() as cursor:
+        if atencion is None:
+            cursor.execute("""
+                SELECT numero_atencion FROM seguimiento_ticket
+                WHERE fk_ticket = %s
+                ORDER BY (estatus_firmas = 'FIN') DESC, numero_atencion DESC
+                LIMIT 1
+            """, [id_ticket])
+            fila = cursor.fetchone()
+            if not fila:
+                messages.error(request, 'Este ticket no tiene una atención registrada.')
+                return redirect('tickets_seguimiento')
+            atencion = fila[0]
     mtime_plantilla = os.path.getmtime(get_template('tickets/reporte.html').origin.name)
-    clave = (str(id_ticket), mtime_plantilla)
-    pdf_bytes = _pdf_cache.get(clave)
+    llave = (str(id_ticket), atencion, clave, mtime_plantilla)
+    pdf_bytes = _pdf_leer(llave)
     if pdf_bytes is None:
         origen = request.build_absolute_uri('/')
-        url = request.build_absolute_uri(reverse('reporte_mantenimiento', args=[id_ticket]))
+        url = request.build_absolute_uri(
+            reverse(formato['ruta'], args=[id_ticket]) + f'?atencion={atencion}')
         cookie_nombre = settings.SESSION_COOKIE_NAME
         cookie_valor = request.COOKIES.get(cookie_nombre)
         try:
             pdf_bytes = _generar_pdf(url, cookie_nombre, cookie_valor, origen)
         except Exception:
+            log.exception('fallo al generar el PDF')
             messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
-            return redirect('reporte_mantenimiento', id_ticket=id_ticket)
-        for vieja in [k for k in _pdf_cache if k[0] == str(id_ticket) and k != clave]:
-            _pdf_cache.pop(vieja, None)
-        _pdf_cache[clave] = pdf_bytes
+            return redirect(formato['ruta'], id_ticket=id_ticket)
+        _pdf_olvidar(lambda k: k[0] == str(id_ticket) and k != llave)
+        _pdf_guardar(llave, pdf_bytes)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
-    response['Content-Disposition'] = f'attachment; filename="reporte-mantenimiento-ticket-{id_ticket}.pdf"'
+    response['Content-Disposition'] = (
+        f'attachment; filename="{formato["archivo"]}-ticket-{id_ticket}.pdf"')
     response['Cache-Control'] = 'no-store'
     return response
+
+
+@login_requerido
+def reporte_mantenimiento_pdf(request, id_ticket):
+    return _reporte_ticket_pdf(request, id_ticket, 'mantenimiento')
+
+
+@login_requerido
+def reporte_atencion_pdf(request, id_ticket):
+    return _reporte_ticket_pdf(request, id_ticket, 'atencion')
 
 # --- Reportes de los servicios independientes (Mantenimiento / Respaldo / Cambio de Pieza) ---
 
 @login_requerido
 @nivel_requerido('consultar')
 def reporte_mantenimiento_independiente(request, id_mantenimiento):
+    from django.urls import reverse
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT m.fk_equipo, m.fk_nombre_equipo, m.lugar_actividad, m.descripcion, m.observaciones,
                    m.hallazgo_pieza_pendiente, m.estatus_firmas, m.fecha_creacion, m.fecha_cierre,
-                   m.firma_ti, ti.nombre, ti.apellido_paterno, ti.apellido_materno
+                   m.firma_ti, ti.nombre, ti.apellido_paterno, ti.apellido_materno,
+                   e.usuario_asignado, m.diagnostico, m.solucion
             FROM atencion_mantenimiento_independiente m
             LEFT JOIN usuarios ti ON ti.id_usuario = m.fk_usuario_ti
+            LEFT JOIN cat_equipos e ON e.id_equipo = m.fk_equipo
             WHERE m.id_mantenimiento = %s
         """, [id_mantenimiento])
         row = cursor.fetchone()
+        evidencias = _urls_evidencia(
+            cursor, 'atencion_mantenimiento_independiente', 'id_mantenimiento',
+            id_mantenimiento, 'mantenimiento_imagen') if row else []
     if not row:
         messages.error(request, 'Registro no encontrado.')
         return redirect('dashboard')
@@ -1726,14 +2543,29 @@ def reporte_mantenimiento_independiente(request, id_mantenimiento):
         firma_ti_data = json_lib.loads(firma_ti_data)
     firma_trazos = firma_ti_data.get('firma', []) if isinstance(firma_ti_data, dict) else []
     ctx = {
-        'id_mantenimiento': id_mantenimiento,
-        'nombre_equipo': row[1], 'lugar_actividad': row[2], 'descripcion': row[3],
-        'observaciones': row[4], 'hallazgo': row[5], 'fecha': row[8] or row[7],
+        'id_ticket': id_mantenimiento,
+        'nombre_equipo': row[1],
+        'lugar_actividad': row[2],
+        'descripcion_trabajo': row[3],
+        'diagnostico': row[14],
+        'solucion': row[15],
+        'observacion': row[4],
+        'hallazgo': row[5],
+        'fecha_cierre': row[8] or row[7],
+        'creador_nombre': row[13] or '—',
         'firma_ti_json': json_lib.dumps(firma_trazos),
         'tecnico_nombre': ' '.join(p for p in row[10:13] if p),
         'niveles': _niveles_sesion(request),
+        'evidencias': evidencias,
+        'reporte_codigo':   REPORTE_CODIGO,
+        'reporte_titulo':   REPORTE_TITULO,
+        'reporte_revision': REPORTE_REVISION,
+        'reporte_accion':   REPORTE_ACCION,
+        'reporte_pestana':  FORMATOS_REPORTE['mantenimiento']['pestana'],
+        'reporte_url_pdf':  reverse('reporte_mantenimiento_independiente_pdf',
+                                    args=[id_mantenimiento]),
     }
-    return render(request, 'servicios/reporte_mantenimiento_indep.html', ctx)
+    return render(request, 'tickets/reporte.html', ctx)
 
 @login_requerido
 @nivel_requerido('exportar')
@@ -1748,9 +2580,9 @@ def reporte_mantenimiento_independiente_pdf(request, id_mantenimiento):
     if not row or not _puede_ver_servicio_independiente(request, row[0]):
         messages.error(request, 'No tienes permiso para descargar este reporte.')
         return redirect('dashboard')
-    mtime = os.path.getmtime(get_template('servicios/reporte_mantenimiento_indep.html').origin.name)
+    mtime = os.path.getmtime(get_template('tickets/reporte.html').origin.name)
     clave = ('mant_indep', str(id_mantenimiento), mtime)
-    pdf_bytes = _pdf_cache.get(clave)
+    pdf_bytes = _pdf_leer(clave)
     if pdf_bytes is None:
         origen = request.build_absolute_uri('/')
         url = request.build_absolute_uri(reverse('reporte_mantenimiento_independiente', args=[id_mantenimiento]))
@@ -1758,9 +2590,10 @@ def reporte_mantenimiento_independiente_pdf(request, id_mantenimiento):
             pdf_bytes = _generar_pdf(url, settings.SESSION_COOKIE_NAME,
                                       request.COOKIES.get(settings.SESSION_COOKIE_NAME), origen)
         except Exception:
+            log.exception('fallo al generar el PDF')
             messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
             return redirect('reporte_mantenimiento_independiente', id_mantenimiento=id_mantenimiento)
-        _pdf_cache[clave] = pdf_bytes
+        _pdf_guardar(clave, pdf_bytes)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="reporte-mantenimiento-{id_mantenimiento}.pdf"'
     response['Cache-Control'] = 'no-store'
@@ -1829,7 +2662,7 @@ def reporte_respaldo_pdf(request, id_respaldo):
         return redirect('dashboard')
     mtime = os.path.getmtime(get_template('servicios/reporte_respaldo.html').origin.name)
     clave = ('respaldo', str(id_respaldo), mtime)
-    pdf_bytes = _pdf_cache.get(clave)
+    pdf_bytes = _pdf_leer(clave)
     if pdf_bytes is None:
         origen = request.build_absolute_uri('/')
         url = request.build_absolute_uri(reverse('reporte_respaldo', args=[id_respaldo]))
@@ -1837,9 +2670,10 @@ def reporte_respaldo_pdf(request, id_respaldo):
             pdf_bytes = _generar_pdf(url, settings.SESSION_COOKIE_NAME,
                                       request.COOKIES.get(settings.SESSION_COOKIE_NAME), origen)
         except Exception:
+            log.exception('fallo al generar el PDF')
             messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
             return redirect('reporte_respaldo', id_respaldo=id_respaldo)
-        _pdf_cache[clave] = pdf_bytes
+        _pdf_guardar(clave, pdf_bytes)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="reporte-respaldo-{id_respaldo}.pdf"'
     response['Cache-Control'] = 'no-store'
@@ -1921,7 +2755,7 @@ def reporte_cambio_pieza_pdf(request, id_cambio):
         return redirect('dashboard')
     mtime = os.path.getmtime(get_template('servicios/reporte_cambio_pieza.html').origin.name)
     clave = ('cambio_pieza', str(id_cambio), mtime)
-    pdf_bytes = _pdf_cache.get(clave)
+    pdf_bytes = _pdf_leer(clave)
     if pdf_bytes is None:
         origen = request.build_absolute_uri('/')
         url = request.build_absolute_uri(reverse('reporte_cambio_pieza', args=[id_cambio]))
@@ -1929,9 +2763,10 @@ def reporte_cambio_pieza_pdf(request, id_cambio):
             pdf_bytes = _generar_pdf(url, settings.SESSION_COOKIE_NAME,
                                       request.COOKIES.get(settings.SESSION_COOKIE_NAME), origen)
         except Exception:
+            log.exception('fallo al generar el PDF')
             messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
             return redirect('reporte_cambio_pieza', id_cambio=id_cambio)
-        _pdf_cache[clave] = pdf_bytes
+        _pdf_guardar(clave, pdf_bytes)
     response = HttpResponse(pdf_bytes, content_type='application/pdf')
     response['Content-Disposition'] = f'attachment; filename="reporte-cambio-pieza-{id_cambio}.pdf"'
     response['Cache-Control'] = 'no-store'
@@ -1939,23 +2774,29 @@ def reporte_cambio_pieza_pdf(request, id_cambio):
 
 @login_requerido
 def notificaciones_lista(request):
+    """Con ?conteo=1 responde solo lo que el sondeo necesita para el globo y
+    para detectar un cambio de permisos. La lista completa se pide una vez, al
+    abrir el panel, en vez de en cada vuelta del sondeo."""
     usuario_id = request.session.get('usuario_id')
     niveles = _niveles_sesion(request)
+    solo_conteo = request.GET.get('conteo') == '1'
+    carga = {'niveles': niveles}
     with connection.cursor() as cursor:
-        cursor.execute("""
-            SELECT id_notificacion, fk_ticket, mensaje, leida, fecha_creacion
-            FROM notificaciones
-            WHERE fk_usuario = %s
-            ORDER BY fecha_creacion DESC
-            LIMIT 30
-        """, [usuario_id])
-        notis = [{
-            'id_notificacion': r[0], 'fk_ticket': r[1], 'mensaje': r[2],
-            'leida': bool(r[3]), 'fecha': r[4].strftime('%d/%m/%Y %H:%M') if r[4] else '',
-        } for r in cursor.fetchall()]
         cursor.execute("SELECT COUNT(*) FROM notificaciones WHERE fk_usuario = %s AND leida = FALSE", [usuario_id])
-        no_leidas = cursor.fetchone()[0]
-    return JsonResponse({'notificaciones': notis, 'no_leidas': no_leidas, 'niveles': niveles})
+        carga['no_leidas'] = cursor.fetchone()[0]
+        if not solo_conteo:
+            cursor.execute("""
+                SELECT id_notificacion, fk_ticket, mensaje, leida, fecha_creacion
+                FROM notificaciones
+                WHERE fk_usuario = %s
+                ORDER BY fecha_creacion DESC
+                LIMIT 30
+            """, [usuario_id])
+            carga['notificaciones'] = [{
+                'id_notificacion': r[0], 'fk_ticket': r[1], 'mensaje': r[2],
+                'leida': bool(r[3]), 'fecha': r[4].strftime('%d/%m/%Y %H:%M') if r[4] else '',
+            } for r in cursor.fetchall()]
+    return JsonResponse(carga)
 
 @login_requerido
 def notificaciones_marcar_leida(request, id_notificacion):
@@ -2005,11 +2846,6 @@ def reservaciones_vista(request, recurso):
         'recurso_slug': recurso,
         'recurso_codigo': codigo,
         'recurso_nombre': NOMBRES_RECURSO[codigo],
-        'rol_id': request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre': request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
     }
     return render(request, 'reservaciones/calendario.html', ctx)
 
@@ -2089,7 +2925,15 @@ def reservacion_guardar(request):
     if inicio_dt <= datetime.now():
         return JsonResponse({'error': 'No puedes apartar una fecha u hora que ya pasó.'}, status=400)
     usuario_id = request.session.get('usuario_id')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
+        # Sin este bloqueo, dos personas que confirman a la vez cuentan cero
+        # coincidencias las dos e insertan las dos: la sala queda apartada dos
+        # veces. El candado se toma sobre las reservas de ese recurso y ese dia.
+        cursor.execute("""
+            SELECT 1 FROM reservaciones
+            WHERE recurso = %s AND fecha = %s AND estatus IN ('PEN', 'APR')
+            FOR UPDATE
+        """, [codigo, fecha])
         filtro_tipo = " AND tipo_recurso = %s" if codigo == 'SALA' else ""
         params = [codigo, fecha, hora_fin, hora_inicio]
         if codigo == 'SALA':
@@ -2161,18 +3005,143 @@ def reservacion_responder(request, id_reservacion):
         _crear_notificacion(cursor, row[1], id_reservacion, 'RESERVA', mensaje[:200])
     return JsonResponse({'ok': True})
 
-@login_requerido
-@rol_requerido('ti1')
-def equipos_lista(request):
+ETIQUETAS_EQUIPO = {
+    'nombre_equipo':         'Nombre del Equipo',
+    'tipo_equipo':           'Tipo de Equipo',
+    'marca':                 'Marca',
+    'modelo':                'Modelo',
+    'numero_serie_equipo':   'Número de Serie',
+    'bateria_integrada':     'Batería Integrada',
+    'numero_serie_bateria':  'No. Serie Batería',
+    'numero_serie_cargador': 'No. Serie Cargador',
+    'procesador':            'Procesador',
+    'ram':                   'RAM',
+    'almacenamiento':        'Almacenamiento',
+    'sistema_operativo':     'Sistema Operativo',
+    'version_office':        'Versión Office',
+}
+
+
+def _nombre_completo(nombre, paterno, materno):
+    return ' '.join(p for p in (nombre, paterno, materno) if p)
+
+
+def _fecha_local(valor):
+    for formato in ('%Y-%m-%dT%H:%M', '%Y-%m-%dT%H:%M:%S', '%Y-%m-%d'):
+        try:
+            return datetime.strptime(valor, formato)
+        except ValueError:
+            continue
+    return None
+
+
+CAMPOS_EQUIPO_POR_TIPO = {
+    'bateria_integrada':     ('Laptop',),
+    'numero_serie_bateria':  ('Laptop',),
+    'numero_serie_cargador': ('Laptop',),
+    'procesador':            ('Laptop', 'PC', 'Servidor'),
+    'ram':                   ('Laptop', 'PC', 'Servidor'),
+    'almacenamiento':        ('Laptop', 'PC', 'Servidor'),
+    'sistema_operativo':     ('Laptop', 'PC', 'Servidor'),
+    'version_office':        TIPOS_ASIGNABLES,
+}
+
+
+def _anular_no_aplicables(datos):
+    """Deja en NULL lo que el tipo de equipo no admite. El formulario ya oculta
+    y deshabilita esos campos, pero un POST armado a mano sí los manda: sin este
+    corte una impresora podría quedar guardada con procesador y RAM. Las reglas
+    son las mismas que exige _faltantes_equipo, así que no se anula nada que
+    luego se vaya a pedir como obligatorio."""
+    tipo = datos['tipo_equipo']
+    for campo, tipos in CAMPOS_EQUIPO_POR_TIPO.items():
+        if tipo not in tipos:
+            datos[campo] = None
+    if datos['bateria_integrada'] is not False:
+        datos['numero_serie_bateria'] = None
+    return datos
+
+
+def _campos_equipo(request):
+    bateria = request.POST.get('bateria_integrada', '')
+    return _anular_no_aplicables({
+        'nombre_equipo':         _texto(request, 'nombre_equipo', 10),
+        'tipo_equipo':           _opcion(request.POST.get('tipo_equipo'), TIPOS_EQUIPO),
+        'marca':                 _texto(request, 'marca', 100) or None,
+        'modelo':                _texto(request, 'modelo', 200) or None,
+        'numero_serie_equipo':   _texto(request, 'numero_serie_equipo', 100) or None,
+        'estatus':               _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT'),
+        'observacion_equipo':    _texto(request, 'observacion_equipo', 500) or None,
+        'nota_equipo':           _texto(request, 'nota_equipo', 500) or None,
+        'bateria_integrada':     True if bateria == 'true' else (False if bateria == 'false' else None),
+        'numero_serie_bateria':  _texto(request, 'numero_serie_bateria', 100) or None,
+        'numero_serie_cargador': _texto(request, 'numero_serie_cargador', 100) or None,
+        'procesador':            _texto(request, 'procesador', 100) or None,
+        'ram':                   _texto(request, 'ram', 100) or None,
+        'almacenamiento':        _texto(request, 'almacenamiento', 100) or None,
+        'sistema_operativo':     _texto(request, 'sistema_operativo', 100) or None,
+        'version_office':        _texto(request, 'version_office', 100) or None,
+    })
+
+
+def _faltantes_equipo(datos):
+    requeridos = ['nombre_equipo', 'tipo_equipo', 'marca', 'modelo', 'numero_serie_equipo']
+    tipo = datos['tipo_equipo']
+    if tipo == 'Laptop':
+        requeridos.append('numero_serie_cargador')
+        if datos['bateria_integrada'] is None:
+            requeridos.append('bateria_integrada')
+        elif datos['bateria_integrada'] is False:
+            requeridos.append('numero_serie_bateria')
+    if tipo in ('Laptop', 'PC', 'Servidor'):
+        requeridos += ['procesador', 'ram', 'almacenamiento', 'sistema_operativo']
+    if tipo in TIPOS_ASIGNABLES:
+        requeridos.append('version_office')
+    return [ETIQUETAS_EQUIPO[campo] for campo in requeridos if datos[campo] is None or datos[campo] == '']
+
+
+def _choques_equipo(cursor, datos, id_actual=None):
+    cursor.execute("""
+        SELECT nombre_equipo, numero_serie_equipo
+        FROM cat_equipos
+        WHERE id_equipo <> %s
+          AND (upper(nombre_equipo) = upper(%s)
+               OR (numero_serie_equipo IS NOT NULL AND upper(numero_serie_equipo) = upper(%s)))
+    """, [id_actual or '', datos['nombre_equipo'], datos['numero_serie_equipo'] or ''])
+    serie_nueva = (datos['numero_serie_equipo'] or '').upper()
+    choques = []
+    for nombre, serie in cursor.fetchall():
+        avisos = []
+        if nombre.upper() == datos['nombre_equipo'].upper():
+            avisos.append(f"el nombre {datos['nombre_equipo']}")
+        if serie_nueva and serie and serie.upper() == serie_nueva:
+            avisos.append(f"el número de serie {datos['numero_serie_equipo']}")
+        choques += [a for a in avisos if a not in choques]
+    return choques
+
+
+def _resolver_asignado(cursor, request, tipo_equipo, fk_previo=None):
+    if tipo_equipo not in TIPOS_ASIGNABLES:
+        return None, None, None
+    fk_usuario = _texto(request, 'fk_usuario_asignado', 5)
+    if not fk_usuario:
+        return None, None, None
+    cursor.execute("""
+        SELECT id_usuario, nombre, apellido_paterno, apellido_materno, area
+        FROM usuarios
+        WHERE id_usuario = %s AND (estatus = 'ACT' OR id_usuario = %s)
+    """, [fk_usuario, fk_previo])
+    row = cursor.fetchone()
+    if not row:
+        return None, None, None
+    return row[0], _nombre_completo(row[1], row[2], row[3])[:200], row[4][:100] if row[4] else None
+
+
+def _equipos_y_stats(request):
+    """Catalogo de equipos y sus contadores. Sin nivel de consulta no devuelve
+    nada: la pantalla se dibuja vacia y el sondeo no tiene que filtrar aparte."""
     if not _niveles_sesion(request).get('consultar'):
-        return render(request, 'equipos/lista.html', {
-            'username': request.session.get('usuario_username', ''),
-            'nombre':   request.session.get('usuario_nombre', ''),
-            'apellido': request.session.get('usuario_paterno', ''),
-            'rol':      request.session.get('usuario_rol', 'Usuario'),
-            'usuario_area': request.session.get('usuario_area', ''),
-            'stats': {}, 'equipos': [],
-        })
+        return [], {}
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT
@@ -2193,24 +3162,58 @@ def equipos_lista(request):
             ORDER BY fecha_creacion DESC
         """)
         equipos = cursor.fetchall()
-    context = {
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'rol':      request.session.get('usuario_rol', 'Usuario'),
-        'usuario_area': request.session.get('usuario_area', ''),
-        'stats': {
-            'total':      s[0] or 0,
-            'activos':    s[1] or 0,
-            'inactivos':  s[2] or 0,
-            'laptops':    s[3] or 0,
-            'pcs':        s[4] or 0,
-            'servidores': s[5] or 0,
-            'impresoras': s[6] or 0,
-        },
-        'equipos': equipos,
+    return equipos, {
+        'total':      s[0] or 0,
+        'activos':    s[1] or 0,
+        'inactivos':  s[2] or 0,
+        'laptops':    s[3] or 0,
+        'pcs':        s[4] or 0,
+        'servidores': s[5] or 0,
+        'impresoras': s[6] or 0,
     }
-    return render(request, 'equipos/lista.html', context)
+
+
+def _usuarios_asignables(cursor):
+    """Candidatos a resguardante: los activos, mas los inactivos que todavia
+    tienen un equipo a su nombre para que la edicion no pierda la relacion."""
+    cursor.execute("""
+        SELECT id_usuario, nombre, apellido_paterno, apellido_materno, area, estatus
+        FROM usuarios
+        WHERE estatus = 'ACT' OR id_usuario IN (
+            SELECT fk_usuario_asignado FROM cat_equipos
+            WHERE fk_usuario_asignado IS NOT NULL
+        )
+        ORDER BY nombre, apellido_paterno, apellido_materno
+    """)
+    return [{
+        'id_usuario':      r[0],
+        'nombre_completo': _nombre_completo(r[1], r[2], r[3]),
+        'area':            r[4] or '',
+        'inactivo':        r[5] != 'ACT',
+    } for r in cursor.fetchall()]
+
+
+@login_requerido
+@rol_requerido('ti1')
+def equipos_lista(request):
+    equipos, stats = _equipos_y_stats(request)
+    usuarios = []
+    if _niveles_sesion(request).get('consultar'):
+        with connection.cursor() as cursor:
+            usuarios = _usuarios_asignables(cursor)
+    return render(request, 'equipos/lista.html', {
+        'stats': stats,
+        'equipos': equipos,
+        'usuarios': usuarios,
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def equipos_actualizacion(request):
+    equipos, stats = _equipos_y_stats(request)
+    return _respuesta_filas(request, 'equipos/_filas.html', {'equipos': equipos}, stats)
 
 @login_requerido
 @rol_requerido('ti1')
@@ -2218,54 +3221,51 @@ def equipos_lista(request):
 def equipo_guardar(request):
     if request.method != 'POST':
         return redirect('equipos_lista')
-    nombre_equipo       = request.POST.get('nombre_equipo', '').strip()
-    tipo_equipo         = request.POST.get('tipo_equipo', '').strip()
-    marca               = request.POST.get('marca', '').strip() or None
-    modelo              = request.POST.get('modelo', '').strip() or None
-    numero_serie_equipo = request.POST.get('numero_serie_equipo', '').strip() or None
-    estatus             = request.POST.get('estatus', 'ACT')
-    observacion_equipo  = request.POST.get('observacion_equipo', '').strip() or None
-    nota_equipo         = request.POST.get('nota_equipo', '').strip() or None
-    bat_str             = request.POST.get('bateria_integrada', '')
-    bateria_integrada   = True if bat_str == 'true' else (False if bat_str == 'false' else None)
-    numero_serie_bateria  = request.POST.get('numero_serie_bateria', '').strip() or None
-    numero_serie_cargador = request.POST.get('numero_serie_cargador', '').strip() or None
-    procesador       = request.POST.get('procesador', '').strip() or None
-    ram              = request.POST.get('ram', '').strip() or None
-    almacenamiento   = request.POST.get('almacenamiento', '').strip() or None
-    sistema_operativo = request.POST.get('sistema_operativo', '').strip() or None
-    version_office   = request.POST.get('version_office', '').strip() or None
-    usuario_asignado = request.POST.get('usuario_asignado', '').strip() or None
-    area_asignada    = request.POST.get('area_asignada', '').strip() or None
-    now                   = datetime.now()
-    fecha_asignacion_form = request.POST.get('fecha_asignacion', '').strip() or None
-    if fecha_asignacion_form:
-        fecha_asignacion = fecha_asignacion_form
-    elif usuario_asignado:
-        fecha_asignacion = now
-    else:
-        fecha_asignacion = None
-    with connection.cursor() as cursor:
-        cursor.execute("""
-            INSERT INTO cat_equipos (
-                nombre_equipo, tipo_equipo, marca, modelo,
-                numero_serie_equipo, estatus, observacion_equipo, nota_equipo,
-                fecha_creacion, bateria_integrada, numero_serie_bateria,
-                numero_serie_cargador, procesador, ram, almacenamiento,
-                sistema_operativo, version_office, usuario_asignado,
-                area_asignada, fecha_asignacion
-            ) VALUES (
-                %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
-            ) RETURNING id_equipo
-        """, [
-            nombre_equipo, tipo_equipo, marca, modelo,
-            numero_serie_equipo, estatus, observacion_equipo, nota_equipo,
-            now, bateria_integrada, numero_serie_bateria, numero_serie_cargador,
-            procesador, ram, almacenamiento, sistema_operativo, version_office,
-            usuario_asignado, area_asignada, fecha_asignacion,
-        ])
-        new_id = cursor.fetchone()[0]
-    messages.success(request, f'Equipo {nombre_equipo} dado de alta correctamente (ID: {new_id}).')
+    datos = _campos_equipo(request)
+    faltantes = _faltantes_equipo(datos)
+    if faltantes:
+        messages.error(request, 'Faltan campos obligatorios: ' + ', '.join(faltantes) + '.')
+        return redirect('equipos_lista')
+    now = datetime.now()
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            choques = _choques_equipo(cursor, datos)
+            if choques:
+                messages.error(request, 'Ya existe otro equipo con ' + ' y con '.join(choques) + '.')
+                return redirect('equipos_lista')
+            fk_usuario, usuario_asignado, area_asignada = _resolver_asignado(
+                cursor, request, datos['tipo_equipo'])
+            fecha_asignacion = None
+            if fk_usuario:
+                fecha_asignacion = _fecha_local(_texto(request, 'fecha_asignacion', 25)) or now
+            cursor.execute("""
+                INSERT INTO cat_equipos (
+                    nombre_equipo, tipo_equipo, marca, modelo,
+                    numero_serie_equipo, estatus, observacion_equipo, nota_equipo,
+                    fecha_creacion, bateria_integrada, numero_serie_bateria,
+                    numero_serie_cargador, procesador, ram, almacenamiento,
+                    sistema_operativo, version_office, usuario_asignado,
+                    fk_usuario_asignado, area_asignada, fecha_asignacion
+                ) VALUES (
+                    %s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s
+                ) RETURNING id_equipo
+            """, [
+                datos['nombre_equipo'], datos['tipo_equipo'], datos['marca'], datos['modelo'],
+                datos['numero_serie_equipo'], datos['estatus'], datos['observacion_equipo'],
+                datos['nota_equipo'], now, datos['bateria_integrada'],
+                datos['numero_serie_bateria'], datos['numero_serie_cargador'],
+                datos['procesador'], datos['ram'], datos['almacenamiento'],
+                datos['sistema_operativo'], datos['version_office'],
+                usuario_asignado, fk_usuario, area_asignada, fecha_asignacion,
+            ])
+            new_id = cursor.fetchone()[0]
+            _bitacora(cursor, request, 'ALTA', 'cat_equipos', new_id,
+                      f"{datos['nombre_equipo']} | {datos['tipo_equipo']} | estatus {datos['estatus']}")
+    except IntegrityError:
+        messages.error(request, 'Ya existe otro equipo con ese nombre o número de serie.')
+        return redirect('equipos_lista')
+    messages.success(request,
+                     f"Equipo {datos['nombre_equipo']} dado de alta correctamente (ID: {new_id}).")
     return redirect('equipos_lista')
 
 @login_requerido
@@ -2278,7 +3278,7 @@ def equipo_datos(request, id_equipo):
                    numero_serie_equipo, estatus, observacion_equipo, nota_equipo,
                    bateria_integrada, numero_serie_bateria, numero_serie_cargador,
                    procesador, ram, almacenamiento, sistema_operativo, version_office,
-                   usuario_asignado, area_asignada, fecha_asignacion
+                   usuario_asignado, fk_usuario_asignado, area_asignada, fecha_asignacion
             FROM cat_equipos WHERE id_equipo = %s
         """, [id_equipo])
         row = cursor.fetchone()
@@ -2288,7 +3288,7 @@ def equipo_datos(request, id_equipo):
             'numero_serie_equipo','estatus','observacion_equipo','nota_equipo',
             'bateria_integrada','numero_serie_bateria','numero_serie_cargador',
             'procesador','ram','almacenamiento','sistema_operativo','version_office',
-            'usuario_asignado','area_asignada','fecha_asignacion']
+            'usuario_asignado','fk_usuario_asignado','area_asignada','fecha_asignacion']
     data = {}
     for k, v in zip(cols, row):
         if isinstance(v, bool):
@@ -2307,92 +3307,65 @@ def equipo_datos(request, id_equipo):
 def equipo_actualizar(request, id_equipo):
     if request.method != 'POST':
         return redirect('equipos_lista')
-    nombre_equipo       = request.POST.get('nombre_equipo', '').strip()
-    tipo_equipo         = request.POST.get('tipo_equipo', '').strip()
-    marca               = request.POST.get('marca', '').strip() or None
-    modelo              = request.POST.get('modelo', '').strip() or None
-    numero_serie_equipo = request.POST.get('numero_serie_equipo', '').strip() or None
-    estatus             = request.POST.get('estatus', 'ACT')
-    observacion_equipo  = request.POST.get('observacion_equipo', '').strip() or None
-    nota_equipo         = request.POST.get('nota_equipo', '').strip() or None
-    bat_str           = request.POST.get('bateria_integrada', '')
-    bateria_integrada = True if bat_str == 'true' else (False if bat_str == 'false' else None)
-    numero_serie_bateria  = request.POST.get('numero_serie_bateria', '').strip() or None
-    numero_serie_cargador = request.POST.get('numero_serie_cargador', '').strip() or None
-    procesador        = request.POST.get('procesador', '').strip() or None
-    ram               = request.POST.get('ram', '').strip() or None
-    almacenamiento    = request.POST.get('almacenamiento', '').strip() or None
-    sistema_operativo = request.POST.get('sistema_operativo', '').strip() or None
-    version_office    = request.POST.get('version_office', '').strip() or None
-    usuario_asignado  = request.POST.get('usuario_asignado', '').strip() or None
-    area_asignada         = request.POST.get('area_asignada', '').strip() or None
-    fecha_asignacion_form = request.POST.get('fecha_asignacion', '').strip() or None
-    with connection.cursor() as cursor:
-        cursor.execute(
-            "SELECT usuario_asignado, fecha_asignacion FROM cat_equipos WHERE id_equipo = %s",
-            [id_equipo]
-        )
-        existing = cursor.fetchone()
-        prev_usuario = existing[0] if existing else None
-        prev_fecha   = existing[1] if existing else None
-        if fecha_asignacion_form:
-            fecha_asignacion = fecha_asignacion_form
-        elif usuario_asignado and not prev_usuario:
-            fecha_asignacion = datetime.now()
-        elif not usuario_asignado:
-            fecha_asignacion = None
-        else:
-            fecha_asignacion = prev_fecha
-        cursor.execute("""
-            UPDATE cat_equipos SET
-                nombre_equipo=%s, tipo_equipo=%s, marca=%s, modelo=%s,
-                numero_serie_equipo=%s, estatus=%s, observacion_equipo=%s, nota_equipo=%s,
-                bateria_integrada=%s, numero_serie_bateria=%s, numero_serie_cargador=%s,
-                procesador=%s, ram=%s, almacenamiento=%s, sistema_operativo=%s,
-                version_office=%s, usuario_asignado=%s, area_asignada=%s,
-                fecha_asignacion=%s, fecha_modificacion=%s
-            WHERE id_equipo = %s
-        """, [
-            nombre_equipo, tipo_equipo, marca, modelo,
-            numero_serie_equipo, estatus, observacion_equipo, nota_equipo,
-            bateria_integrada, numero_serie_bateria, numero_serie_cargador,
-            procesador, ram, almacenamiento, sistema_operativo, version_office,
-            usuario_asignado, area_asignada, fecha_asignacion, datetime.now(),
-            id_equipo,
-        ])
-    messages.success(request, f'Equipo {nombre_equipo} actualizado correctamente.')
+    datos = _campos_equipo(request)
+    faltantes = _faltantes_equipo(datos)
+    if faltantes:
+        messages.error(request, 'Faltan campos obligatorios: ' + ', '.join(faltantes) + '.')
+        return redirect('equipos_lista')
+    now = datetime.now()
+    try:
+        with transaction.atomic(), connection.cursor() as cursor:
+            cursor.execute(
+                "SELECT fk_usuario_asignado, fecha_asignacion FROM cat_equipos WHERE id_equipo = %s",
+                [id_equipo]
+            )
+            existente = cursor.fetchone()
+            if not existente:
+                messages.error(request, 'El equipo que intentas modificar ya no existe.')
+                return redirect('equipos_lista')
+            choques = _choques_equipo(cursor, datos, id_equipo)
+            if choques:
+                messages.error(request, 'Ya existe otro equipo con ' + ' y con '.join(choques) + '.')
+                return redirect('equipos_lista')
+            prev_fk, prev_fecha = existente
+            fk_usuario, usuario_asignado, area_asignada = _resolver_asignado(
+                cursor, request, datos['tipo_equipo'], prev_fk)
+            if not fk_usuario:
+                fecha_asignacion = None
+            else:
+                fecha_asignacion = (_fecha_local(_texto(request, 'fecha_asignacion', 25))
+                                    or (prev_fecha if prev_fk == fk_usuario else None)
+                                    or now)
+            cursor.execute("""
+                UPDATE cat_equipos SET
+                    nombre_equipo=%s, tipo_equipo=%s, marca=%s, modelo=%s,
+                    numero_serie_equipo=%s, estatus=%s, observacion_equipo=%s, nota_equipo=%s,
+                    bateria_integrada=%s, numero_serie_bateria=%s, numero_serie_cargador=%s,
+                    procesador=%s, ram=%s, almacenamiento=%s, sistema_operativo=%s,
+                    version_office=%s, usuario_asignado=%s, fk_usuario_asignado=%s,
+                    area_asignada=%s, fecha_asignacion=%s, fecha_modificacion=%s
+                WHERE id_equipo = %s
+            """, [
+                datos['nombre_equipo'], datos['tipo_equipo'], datos['marca'], datos['modelo'],
+                datos['numero_serie_equipo'], datos['estatus'], datos['observacion_equipo'],
+                datos['nota_equipo'], datos['bateria_integrada'], datos['numero_serie_bateria'],
+                datos['numero_serie_cargador'], datos['procesador'], datos['ram'],
+                datos['almacenamiento'], datos['sistema_operativo'], datos['version_office'],
+                usuario_asignado, fk_usuario, area_asignada, fecha_asignacion, now,
+                id_equipo,
+            ])
+            _bitacora(cursor, request, 'MODIFICA', 'cat_equipos', id_equipo,
+                      f"{datos['nombre_equipo']} | estatus {datos['estatus']}")
+    except IntegrityError:
+        messages.error(request, 'Ya existe otro equipo con ese nombre o número de serie.')
+        return redirect('equipos_lista')
+    messages.success(request, f"Equipo {datos['nombre_equipo']} actualizado correctamente.")
     return redirect('equipos_lista')
 
-@login_requerido
-@rol_requerido('ti1')
-def equipo_form(request, id_equipo=None):
-    nivel_necesario = 'modificar' if id_equipo else 'crear'
-    if not _niveles_sesion(request).get(nivel_necesario):
-        messages.error(request, 'Sin nivel de acceso.')
-        return redirect('equipos_lista')
-    context = {
-        'username':  request.session.get('usuario_username', ''),
-        'nombre':    request.session.get('usuario_nombre', ''),
-        'apellido':  request.session.get('usuario_paterno', ''),
-        'rol':       request.session.get('usuario_rol', 'Usuario'),
-        'usuario_area': request.session.get('usuario_area', ''),
-        'editando':  id_equipo is not None,
-        'id_equipo': id_equipo,
-    }
-    return render(request, 'equipos/form.html', context)
-
-@login_requerido
-@rol_requerido('ti1')
-def usuarios_lista(request):
+def _usuarios_y_stats(request):
+    """Usuarios del sistema con sus contadores, incluido el desglose por rol."""
     if not _niveles_sesion(request).get('consultar'):
-        return render(request, 'usuarios/lista.html', {
-            'username': request.session.get('usuario_username', ''),
-            'nombre':   request.session.get('usuario_nombre', ''),
-            'apellido': request.session.get('usuario_paterno', ''),
-            'rol':      request.session.get('usuario_rol', 'Usuario'),
-            'usuario_area': request.session.get('usuario_area', ''),
-            'stats': {'por_rol': []}, 'usuarios': [], 'roles': [], 'puestos': [],
-        })
+        return [], {'por_rol': []}
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT
@@ -2422,27 +3395,45 @@ def usuarios_lista(request):
             ORDER BY u.fecha_creacion DESC
         """)
         usuarios = cursor.fetchall()
-        cursor.execute("SELECT id_rol, descripcion FROM cat_roles ORDER BY descripcion")
-        roles = [{'id_rol': r[0], 'descripcion': r[1]} for r in cursor.fetchall()]
-        cursor.execute("SELECT id_puesto, nombre_puesto FROM cat_puestos WHERE estatus = 'ACT' ORDER BY nombre_puesto")
-        puestos = [{'id_puesto': r[0], 'nombre_puesto': r[1]} for r in cursor.fetchall()]
-    context = {
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'rol':      request.session.get('usuario_rol', 'Usuario'),
-        'usuario_area': request.session.get('usuario_area', ''),
-        'stats': {
-            'total':    s[0] or 0,
-            'activos':  s[1] or 0,
-            'inactivos': s[2] or 0,
-            'por_rol':  roles_stats,
-        },
-        'usuarios': usuarios,
-        'roles':    roles,
-        'puestos':  puestos,
+    return usuarios, {
+        'total':     s[0] or 0,
+        'activos':   s[1] or 0,
+        'inactivos': s[2] or 0,
+        'por_rol':   roles_stats,
     }
-    return render(request, 'usuarios/lista.html', context)
+
+
+def _catalogos_usuario(cursor):
+    """Roles y puestos que ofrece el modal de alta y edicion."""
+    cursor.execute("SELECT id_rol, descripcion FROM cat_roles ORDER BY descripcion")
+    roles = [{'id_rol': r[0], 'descripcion': r[1]} for r in cursor.fetchall()]
+    cursor.execute("SELECT id_puesto, nombre_puesto FROM cat_puestos WHERE estatus = 'ACT' ORDER BY nombre_puesto")
+    puestos = [{'id_puesto': r[0], 'nombre_puesto': r[1]} for r in cursor.fetchall()]
+    return roles, puestos
+
+
+@login_requerido
+@rol_requerido('ti1')
+def usuarios_lista(request):
+    usuarios, stats = _usuarios_y_stats(request)
+    roles, puestos = [], []
+    if _niveles_sesion(request).get('consultar'):
+        with connection.cursor() as cursor:
+            roles, puestos = _catalogos_usuario(cursor)
+    return render(request, 'usuarios/lista.html', {
+        'stats': stats,
+        'usuarios': usuarios,
+        'roles': roles,
+        'puestos': puestos,
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def usuarios_actualizacion(request):
+    usuarios, stats = _usuarios_y_stats(request)
+    return _respuesta_filas(request, 'usuarios/_filas.html', {'usuarios': usuarios}, stats)
 
 @login_requerido
 @rol_requerido('ti1')
@@ -2450,18 +3441,18 @@ def usuarios_lista(request):
 def usuario_guardar(request):
     if request.method != 'POST':
         return redirect('usuarios_lista')
-    id_usuario       = request.POST.get('id_usuario', '').strip()
-    username         = request.POST.get('username', '').strip()
+    id_usuario       = _texto(request, 'id_usuario', 5)
+    username         = _texto(request, 'username', 100)
     password         = request.POST.get('password', '').strip()
-    email            = request.POST.get('email', '').strip() or None
-    nombre           = request.POST.get('nombre', '').strip()
-    apellido_paterno = request.POST.get('apellido_paterno', '').strip()
-    apellido_materno = request.POST.get('apellido_materno', '').strip() or None
-    telefono         = request.POST.get('telefono', '').strip() or None
-    estatus          = request.POST.get('estatus', 'ACT')
-    fk_rol           = request.POST.get('fk_rol', '').strip() or None
-    fk_puesto        = request.POST.get('fk_puesto', '').strip() or None
-    area             = request.POST.get('area', '').strip() or None
+    email            = _texto(request, 'email', 200) or None
+    nombre           = _texto(request, 'nombre', 100)
+    apellido_paterno = _texto(request, 'apellido_paterno', 100)
+    apellido_materno = _texto(request, 'apellido_materno', 100) or None
+    telefono         = _texto(request, 'telefono', 20) or None
+    estatus          = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    fk_rol           = _texto(request, 'fk_rol', 5) or None
+    fk_puesto        = _texto(request, 'fk_puesto', 5) or None
+    area             = _texto(request, 'area', 100) or None
     if not id_usuario or len(id_usuario) != 5:
         messages.error(request, 'El ID Usuario es obligatorio y debe tener exactamente 5 caracteres.')
         return redirect('usuarios_lista')
@@ -2472,7 +3463,15 @@ def usuario_guardar(request):
         messages.error(request, 'Faltan campos obligatorios (Username, Nombre, Apellido Paterno).')
         return redirect('usuarios_lista')
     now              = datetime.now()
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM usuarios WHERE id_usuario = %s", [id_usuario])
+        if cursor.fetchone():
+            messages.error(request, f'Ya existe un usuario con el ID "{id_usuario}".')
+            return redirect('usuarios_lista')
+        cursor.execute("SELECT 1 FROM usuarios WHERE LOWER(username) = LOWER(%s)", [username])
+        if cursor.fetchone():
+            messages.error(request, f'El nombre de usuario "{username}" ya está ocupado.')
+            return redirect('usuarios_lista')
         cursor.execute("""
             INSERT INTO usuarios (
                 id_usuario, username, password, email,
@@ -2484,6 +3483,8 @@ def usuario_guardar(request):
             nombre, apellido_paterno, apellido_materno,
             telefono, estatus, now, fk_rol, area, fk_puesto,
         ])
+        _bitacora(cursor, request, 'ALTA', 'usuarios', id_usuario,
+                  f'{username} | rol {fk_rol} | estatus {estatus}')
     messages.success(request, f'Usuario {nombre} {apellido_paterno} dado de alta correctamente (ID: {id_usuario}).')
     return redirect('usuarios_lista')
 
@@ -2513,19 +3514,28 @@ def usuario_datos(request, id_usuario):
 def usuario_actualizar(request, id_usuario):
     if request.method != 'POST':
         return redirect('usuarios_lista')
-    username         = request.POST.get('username', '').strip()
+    username         = _texto(request, 'username', 100)
     password         = request.POST.get('password', '').strip()
-    email            = request.POST.get('email', '').strip() or None
-    nombre           = request.POST.get('nombre', '').strip()
-    apellido_paterno = request.POST.get('apellido_paterno', '').strip()
-    apellido_materno = request.POST.get('apellido_materno', '').strip() or None
-    telefono         = request.POST.get('telefono', '').strip() or None
-    estatus          = request.POST.get('estatus', 'ACT')
-    fk_rol           = request.POST.get('fk_rol', '').strip() or None
-    fk_puesto        = request.POST.get('fk_puesto', '').strip() or None
-    area             = request.POST.get('area', '').strip() or None
+    email            = _texto(request, 'email', 200) or None
+    nombre           = _texto(request, 'nombre', 100)
+    apellido_paterno = _texto(request, 'apellido_paterno', 100)
+    apellido_materno = _texto(request, 'apellido_materno', 100) or None
+    telefono         = _texto(request, 'telefono', 20) or None
+    estatus          = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    fk_rol           = _texto(request, 'fk_rol', 5) or None
+    fk_puesto        = _texto(request, 'fk_puesto', 5) or None
+    area             = _texto(request, 'area', 100) or None
+    if not username or not nombre or not apellido_paterno:
+        messages.error(request, 'Faltan campos obligatorios (Username, Nombre, Apellido Paterno).')
+        return redirect('usuarios_lista')
     now              = datetime.now()
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT 1 FROM usuarios WHERE LOWER(username) = LOWER(%s) AND id_usuario != %s
+        """, [username, id_usuario])
+        if cursor.fetchone():
+            messages.error(request, f'El nombre de usuario "{username}" ya está ocupado.')
+            return redirect('usuarios_lista')
         if password:
             cursor.execute("""
                 UPDATE usuarios SET
@@ -2546,6 +3556,8 @@ def usuario_actualizar(request, id_usuario):
                 WHERE id_usuario = %s
             """, [username, email, nombre, apellido_paterno,
                   apellido_materno, telefono, estatus, fk_rol, area, fk_puesto, now, id_usuario])
+        _bitacora(cursor, request, 'MODIFICA', 'usuarios', id_usuario,
+                  f'{username} | rol {fk_rol} | estatus {estatus}' + (' | contrasena cambiada' if password else ''))
     messages.success(request, f'Usuario {nombre} {apellido_paterno} actualizado correctamente.')
     return redirect('usuarios_lista')
 
@@ -2555,11 +3567,7 @@ def configuracion_vista(request):
     if not _niveles_sesion(request).get('consultar'):
         return render(request, 'configuracion/lista.html', {
             'lista_niveles': [], 'permisos': [], 'roles': [],
-            'username': request.session.get('usuario_username', ''),
-            'nombre':   request.session.get('usuario_nombre', ''),
-            'apellido': request.session.get('usuario_paterno', ''),
-            'rol':      request.session.get('usuario_rol', 'Usuario'),
-            'usuario_area': request.session.get('usuario_area', ''),
+            'historial': [], 'accesos': [],
         })
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -2592,13 +3600,34 @@ def configuracion_vista(request):
         roles = [{'id_rol':r[0],'descripcion':r[1],'estatus':r[2],
                   'id_permiso':r[3],'permiso_desc':r[4],'total_usuarios':r[5]}
                  for r in cursor.fetchall()]
+        cursor.execute("""
+            SELECT b.fecha, b.accion, b.tabla_afectada, b.registro_afectado, b.detalle,
+                   u.nombre, u.apellido_paterno, b.ip
+            FROM bitacora b
+            LEFT JOIN usuarios u ON u.id_usuario = b.fk_usuario
+            WHERE b.accion NOT IN ('LOGIN', 'LOGOUT')
+            ORDER BY b.fecha DESC
+            LIMIT 200
+        """)
+        historial = [{'fecha': r[0], 'accion': r[1], 'tabla': r[2], 'registro': r[3],
+                      'detalle': r[4] or '—', 'ip': r[7] or '—',
+                      'usuario': ' '.join(p for p in r[5:7] if p) or 'Sistema'}
+                     for r in cursor.fetchall()]
+        cursor.execute("""
+            SELECT b.fecha, b.accion, b.detalle, b.ip,
+                   u.nombre, u.apellido_paterno, b.fk_usuario
+            FROM bitacora b
+            LEFT JOIN usuarios u ON u.id_usuario = b.fk_usuario
+            WHERE b.accion IN ('LOGIN', 'LOGOUT')
+            ORDER BY b.fecha DESC
+            LIMIT 200
+        """)
+        accesos = [{'fecha': r[0], 'accion': r[1], 'detalle': r[2] or '—', 'ip': r[3] or '—',
+                    'usuario': ' '.join(p for p in r[4:6] if p) or (r[6] or 'Desconocido')}
+                   for r in cursor.fetchall()]
     ctx = {
         'lista_niveles': niveles, 'permisos': permisos, 'roles': roles,
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'rol':      request.session.get('usuario_rol', 'Usuario'),
-        'usuario_area': request.session.get('usuario_area', ''),
+        'historial': historial, 'accesos': accesos,
     }
     return render(request, 'configuracion/lista.html', ctx)
 
@@ -2608,9 +3637,9 @@ def configuracion_vista(request):
 def nivel_guardar(request):
     if request.method != 'POST':
         return redirect('configuracion')
-    id_nivel    = request.POST.get('id_nivel', '').strip()
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
+    id_nivel    = _texto(request, 'id_nivel', 5)
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
     consultar   = 1 if request.POST.get('consultar') else 0
     crear       = 1 if request.POST.get('crear')     else 0
     modificar   = 1 if request.POST.get('modificar') else 0
@@ -2620,12 +3649,14 @@ def nivel_guardar(request):
     if not id_nivel or not descripcion:
         messages.error(request, 'ID Nivel y Descripción son obligatorios.')
         return redirect('configuracion')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             INSERT INTO cat_nivel
               (id_nivel, descripcion, estatus, consultar, crear, modificar, eliminar, exportar, importar)
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)
         """, [id_nivel, descripcion, estatus, consultar, crear, modificar, eliminar, exportar, importar])
+        _bitacora(cursor, request, 'ALTA', 'cat_nivel', id_nivel,
+                  f'{descripcion} | c{consultar}r{crear}m{modificar}e{eliminar}x{exportar}i{importar}')
     messages.success(request, f'Nivel "{descripcion}" creado correctamente.')
     return redirect('configuracion')
 
@@ -2635,21 +3666,23 @@ def nivel_guardar(request):
 def nivel_actualizar(request, id_nivel):
     if request.method != 'POST':
         return redirect('configuracion')
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
     consultar   = 1 if request.POST.get('consultar') else 0
     crear       = 1 if request.POST.get('crear')     else 0
     modificar   = 1 if request.POST.get('modificar') else 0
     eliminar    = 1 if request.POST.get('eliminar')  else 0
     exportar    = 1 if request.POST.get('exportar')  else 0
     importar    = 1 if request.POST.get('importar')  else 0
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             UPDATE cat_nivel SET
               descripcion=%s, estatus=%s, consultar=%s, crear=%s,
               modificar=%s, eliminar=%s, exportar=%s, importar=%s
             WHERE id_nivel=%s
         """, [descripcion, estatus, consultar, crear, modificar, eliminar, exportar, importar, id_nivel])
+        _bitacora(cursor, request, 'MODIFICA', 'cat_nivel', id_nivel,
+                  f'{descripcion} | c{consultar}r{crear}m{modificar}e{eliminar}x{exportar}i{importar}')
     messages.success(request, f'Nivel "{descripcion}" actualizado correctamente.')
     return redirect('configuracion')
 
@@ -2659,18 +3692,20 @@ def nivel_actualizar(request, id_nivel):
 def permiso_guardar(request):
     if request.method != 'POST':
         return redirect('configuracion')
-    id_permiso  = request.POST.get('id_permiso', '').strip()
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
-    id_nivel    = request.POST.get('id_nivel', '').strip() or None
+    id_permiso  = _texto(request, 'id_permiso', 5)
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    id_nivel    = _texto(request, 'id_nivel', 5) or None
     if not id_permiso or not descripcion:
         messages.error(request, 'ID Permiso y Descripción son obligatorios.')
         return redirect('configuracion')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             INSERT INTO cat_permisos (id_permiso, descripcion, estatus, id_nivel)
             VALUES (%s,%s,%s,%s)
         """, [id_permiso, descripcion, estatus, id_nivel])
+        _bitacora(cursor, request, 'ALTA', 'cat_permisos', id_permiso,
+                  f'{descripcion} | nivel {id_nivel}')
     messages.success(request, f'Permiso "{descripcion}" creado correctamente.')
     return redirect('configuracion')
 
@@ -2680,14 +3715,16 @@ def permiso_guardar(request):
 def permiso_actualizar(request, id_permiso):
     if request.method != 'POST':
         return redirect('configuracion')
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
-    id_nivel    = request.POST.get('id_nivel', '').strip() or None
-    with connection.cursor() as cursor:
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    id_nivel    = _texto(request, 'id_nivel', 5) or None
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             UPDATE cat_permisos SET descripcion=%s, estatus=%s, id_nivel=%s
             WHERE id_permiso=%s
         """, [descripcion, estatus, id_nivel, id_permiso])
+        _bitacora(cursor, request, 'MODIFICA', 'cat_permisos', id_permiso,
+                  f'{descripcion} | nivel {id_nivel}')
     messages.success(request, f'Permiso "{descripcion}" actualizado correctamente.')
     return redirect('configuracion')
 
@@ -2698,17 +3735,19 @@ def rol_guardar(request):
     if request.method != 'POST':
         return redirect('configuracion')
     id_rol      = request.POST.get('id_rol', '').strip()
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
-    id_permiso  = request.POST.get('id_permiso', '').strip() or None
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    id_permiso  = _texto(request, 'id_permiso', 5) or None
     if not id_rol or not descripcion:
         messages.error(request, 'ID Rol y Descripción son obligatorios.')
         return redirect('configuracion')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             INSERT INTO cat_roles (id_rol, descripcion, estatus, fk_permisos)
             VALUES (%s,%s,%s,%s)
         """, [id_rol, descripcion, estatus, id_permiso])
+        _bitacora(cursor, request, 'ALTA', 'cat_roles', id_rol,
+                  f'{descripcion} | permiso {id_permiso}')
     messages.success(request, f'Rol "{descripcion}" creado correctamente.')
     return redirect('configuracion')
 
@@ -2718,14 +3757,16 @@ def rol_guardar(request):
 def rol_actualizar(request, id_rol):
     if request.method != 'POST':
         return redirect('configuracion')
-    descripcion = request.POST.get('descripcion', '').strip()
-    estatus     = request.POST.get('estatus', 'ACT')
-    id_permiso  = request.POST.get('id_permiso', '').strip() or None
-    with connection.cursor() as cursor:
+    descripcion = _texto(request, 'descripcion', 100)
+    estatus     = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
+    id_permiso  = _texto(request, 'id_permiso', 5) or None
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("""
             UPDATE cat_roles SET descripcion=%s, estatus=%s, fk_permisos=%s
             WHERE id_rol=%s
         """, [descripcion, estatus, id_permiso, id_rol])
+        _bitacora(cursor, request, 'MODIFICA', 'cat_roles', id_rol,
+                  f'{descripcion} | permiso {id_permiso}')
     messages.success(request, f'Rol "{descripcion}" actualizado correctamente.')
     return redirect('configuracion')
 
@@ -2734,6 +3775,8 @@ def rol_actualizar(request, id_rol):
 @login_requerido
 @rol_requerido('ti1')
 def puestos_lista(request):
+    if not _niveles_sesion(request).get('consultar'):
+        return render(request, 'configuracion/puestos.html', {'puestos': []})
     with connection.cursor() as cursor:
         cursor.execute("""
             SELECT id_puesto, nombre_puesto, estatus, fecha_creacion
@@ -2743,43 +3786,44 @@ def puestos_lista(request):
                    for r in cursor.fetchall()]
     ctx = {
         'puestos': puestos,
-        'rol_id':   request.session.get('usuario_rol_id', ''),
-        'username': request.session.get('usuario_username', ''),
-        'nombre':   request.session.get('usuario_nombre', ''),
-        'apellido': request.session.get('usuario_paterno', ''),
-        'usuario_area': request.session.get('usuario_area', ''),
     }
     return render(request, 'configuracion/puestos.html', ctx)
 
 @login_requerido
 @rol_requerido('ti1')
+@nivel_requerido('crear')
 def puesto_guardar(request):
     if request.method != 'POST':
         return redirect('puestos_lista')
-    nombre_puesto = request.POST.get('nombre_puesto', '').strip()
+    nombre_puesto = _texto(request, 'nombre_puesto', 100)
     if not nombre_puesto:
         messages.error(request, 'El nombre del puesto es obligatorio.')
         return redirect('puestos_lista')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM cat_puestos WHERE UPPER(nombre_puesto) = UPPER(%s)", [nombre_puesto])
         if cursor.fetchone():
             messages.error(request, f'Ya existe un puesto llamado "{nombre_puesto}".')
             return redirect('puestos_lista')
-        cursor.execute("INSERT INTO cat_puestos (nombre_puesto) VALUES (%s)", [nombre_puesto])
+        cursor.execute("INSERT INTO cat_puestos (nombre_puesto) VALUES (%s) RETURNING id_puesto",
+                       [nombre_puesto])
+        nuevo_id = cursor.fetchone()[0]
+        _bitacora(cursor, request, 'ALTA', 'cat_puestos', nuevo_id,
+                  f'{nombre_puesto}')
     messages.success(request, f'Puesto "{nombre_puesto}" creado correctamente.')
     return redirect('puestos_lista')
 
 @login_requerido
 @rol_requerido('ti1')
+@nivel_requerido('modificar')
 def puesto_actualizar(request, id_puesto):
     if request.method != 'POST':
         return redirect('puestos_lista')
-    nombre_puesto = request.POST.get('nombre_puesto', '').strip()
-    estatus = request.POST.get('estatus', 'ACT')
+    nombre_puesto = _texto(request, 'nombre_puesto', 100)
+    estatus = _opcion(request.POST.get('estatus'), ESTATUS_VALIDOS, 'ACT')
     if not nombre_puesto:
         messages.error(request, 'El nombre del puesto es obligatorio.')
         return redirect('puestos_lista')
-    with connection.cursor() as cursor:
+    with transaction.atomic(), connection.cursor() as cursor:
         cursor.execute("SELECT 1 FROM cat_puestos WHERE UPPER(nombre_puesto) = UPPER(%s) AND id_puesto != %s",
                        [nombre_puesto, id_puesto])
         if cursor.fetchone():
@@ -2789,5 +3833,7 @@ def puesto_actualizar(request, id_puesto):
             UPDATE cat_puestos SET nombre_puesto=%s, estatus=%s, fecha_modificacion=%s
             WHERE id_puesto=%s
         """, [nombre_puesto, estatus, datetime.now(), id_puesto])
+        _bitacora(cursor, request, 'MODIFICA', 'cat_puestos', id_puesto,
+                  f'{nombre_puesto} | estatus {estatus}')
     messages.success(request, f'Puesto "{nombre_puesto}" actualizado correctamente.')
     return redirect('puestos_lista')

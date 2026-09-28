@@ -48,17 +48,23 @@
       cont.innerHTML = '<div class="notif-empty">Sin notificaciones</div>';
       return;
     }
+    const escapar = window.esc || (v => String(v == null ? '' : v));
     cont.innerHTML = lista.map(n=>`
-      <div class="notif-item ${n.leida ? '' : 'no-leida'}" onclick="marcarNotifLeida('${n.id_notificacion}', this)">
-        <div class="notif-item-msg">${n.mensaje}</div>
-        <div class="notif-item-fecha">${n.fecha}</div>
+      <div class="notif-item ${n.leida ? '' : 'no-leida'}" data-noti="${escapar(n.id_notificacion)}">
+        <div class="notif-item-msg">${escapar(n.mensaje)}</div>
+        <div class="notif-item-fecha">${escapar(n.fecha)}</div>
       </div>
     `).join('');
+    cont.querySelectorAll('.notif-item[data-noti]').forEach(function(el){
+      el.addEventListener('click', function(){ marcarNotifLeida(el.dataset.noti, el); });
+    });
   }
 
   async function cargarNotificaciones(soloConteo){
     try{
-      const res = await fetch('/notificaciones/lista/');
+      // El sondeo solo necesita el numero del globo: pedir tambien los 30
+      // mensajes en cada vuelta era mover datos que nadie iba a leer.
+      const res = await fetch('/notificaciones/lista/' + (soloConteo ? '?conteo=1' : ''));
       if(!res.ok) return false;
       const data = await res.json();
       if(data.niveles){
@@ -135,7 +141,13 @@
   document.addEventListener('DOMContentLoaded', ()=>{
     cargarNotificaciones(true);
     if(window.crearSondeo){
-      window.crearSondeo(()=>cargarNotificaciones(true));
+      // La campana es el unico sondeo que sigue con la pestana de fondo o con
+      // un modal abierto: solo toca el globo y el sonido, nunca la pantalla que
+      // se esta usando. Su techo es mas corto porque es el aviso que se espera
+      // de inmediato, y la peticion reducida lo hace mas barato que antes.
+      window.crearSondeo(()=>cargarNotificaciones(true), {
+        max: 15000, enSegundoPlano: true, conModalAbierto: true
+      });
     } else {
       setInterval(()=>cargarNotificaciones(true), 5000);
     }

@@ -6,7 +6,6 @@
   <meta name="color-scheme" content="dark light">
   <title>Acceso — T.I Sistema</title>
 
-  {# Mismo tema que el resto del sistema, aplicado antes del primer pintado #}
   <script src="{% static 'js/theme.js' %}?v=3"></script>
 
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='16' height='7' rx='1.5'/%3E%3Crect x='8' y='18' width='16' height='7' rx='1.5'/%3E%3Cpath d='M11.5 11.5h.01M11.5 21.5h.01'/%3E%3C/g%3E%3C/svg%3E">
@@ -14,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=26">
 
   <style>
     .login-theme {
@@ -45,15 +44,12 @@
 
     <main class="login-card">
       <div class="login-logo">
-        <div class="icon-mark">
-          <svg class="icon icon-xl" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
-            <rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><path d="M6 6h.01M6 18h.01"/>
-          </svg>
+        <div class="brand-logo">
+          <img src="{% static 'img/CECSA.png' %}" alt="CECSA — Cómputo y Electrónica de Coatzacoalcos" width="405" height="196">
         </div>
         <h1 class="badge">T.I SISTEMA</h1>
-        <p>Tecnología &amp; Infraestructura</p>
+        <p class="badge-sub">Infraestructura y Redes</p>
       </div>
-
       <p class="login-title">Ingresa tus credenciales para continuar</p>
 
       {% if messages %}
@@ -103,6 +99,7 @@
       <p class="login-help">
         ¿Problemas para entrar? Solicita apoyo al área de Sistemas.
       </p>
+      <p class="login-credit">Programa desarrollado por el área de T.I</p>
     </main>
 
     <p class="login-brandline">CECSA &middot; Tecnología e Infraestructura</p>

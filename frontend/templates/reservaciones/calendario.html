@@ -57,6 +57,7 @@
       <div id="mdLista"></div>
       <div id="mdFormWrap" style="margin-top:20px">
         <div class="m-section-title">Apartar horario</div>
+        <div class="val-alert" id="mdError"></div>
         <div class="form-field" style="margin-bottom:16px">
           <label>Tipo de recurso <span class="req">*</span></label>
           <div class="csel" id="cselTipo">
@@ -96,7 +97,6 @@
           <label>Motivo de la solicitud <span class="req">*</span></label>
           <textarea id="fMotivo" rows="2" maxlength="290" placeholder="¿Para qué lo vas a ocupar?"></textarea>
         </div>
-        <div class="val-alert" id="mdError"></div>
       </div>
     </div>
     <div class="modal-footer">
@@ -182,7 +182,7 @@
         hidden.value = val;
         dd.querySelectorAll('.csel-option').forEach(o => o.classList.remove('selected'));
         opt.classList.add('selected');
-        el.classList.remove('open');
+        el.classList.remove('open', 'error');
         if(onChange) onChange(val);
       });
     });
@@ -201,7 +201,9 @@
       if(res.ok && !PUEDE_CONSULTAR){ location.reload(); return; }
       const data = await res.json();
       const firma = JSON.stringify(data.reservas || []);
-      if(silencioso && firma === firmaDatos) return;  
+      // Solo el sondeo se ahorra el repintado: un clic del usuario siempre
+      // rehace la vista, aunque dos meses vacios tengan la misma firma.
+      if(silencioso && firma === firmaDatos) return false;
       firmaDatos = firma;
       reservasPorFecha = {};
       (data.reservas || []).forEach(r => {
@@ -210,6 +212,7 @@
       });
       renderCalendario();
       if(fechaAbierta) renderDia();
+      return true;
     }catch(e){
       if(!silencioso) mostrarToast('No se pudo cargar el calendario. Revisa tu conexión e inténtalo de nuevo.', 'err');
     }
@@ -235,7 +238,7 @@
       if(esHoy) cls += ' hoy';
       const chips = lista.slice(0,3).map(r => {
         const etiqueta = tipoCorto(r.tipo_recurso) || (r.estatus==='APR' ? 'Apartado' : 'En espera');
-        return `<div class="chip ${r.estatus==='APR' ? 'chip-apr' : 'chip-pen'}">${r.hora_inicio} · ${etiqueta}</div>`;
+        return `<div class="chip ${r.estatus==='APR' ? 'chip-apr' : 'chip-pen'}">${esc(r.hora_inicio)} · ${esc(etiqueta)}</div>`;
       }).join('') + (lista.length > 3 ? `<div class="chip chip-mas">+${lista.length-3} más</div>` : '');
       const click = (esDomingo || esPasado) ? '' : `onclick="abrirDia('${clave}')"`;
       const nombreDia = ['Dom','Lun','Mar','Mié','Jue','Vie','Sáb'][fecha.getDay()];
@@ -284,9 +287,9 @@
         const badge = r.estatus === 'APR'
           ? '<span class="sbadge sb-apartado">Apartado</span>'
           : '<span class="sbadge sb-pendiente">En espera</span>';
-        const quien = (r.tipo_recurso ? r.tipo_recurso + ' · ' : '')
-          + r.solicitante + (r.area ? ' · ' + r.area : '') + (r.es_propia ? ' (tuya)' : '');
-        const motivoHtml = r.motivo ? `<span class="reserva-motivo">“${r.motivo}”</span>` : '';
+        const quien = esc((r.tipo_recurso ? r.tipo_recurso + ' · ' : '')
+          + r.solicitante + (r.area ? ' · ' + r.area : '') + (r.es_propia ? ' (tuya)' : ''));
+        const motivoHtml = r.motivo ? `<span class="reserva-motivo">“${esc(r.motivo)}”</span>` : '';
         let acciones = '';
         if(ES_TI && r.estatus === 'PEN' && !NIVELES.modificar){
           acciones = `
@@ -343,7 +346,7 @@
     const btn = document.getElementById('btnApartar');
     const horario = horarioDelDia(fecha);
     const hoy0 = new Date(); hoy0.setHours(0,0,0,0);
-    document.getElementById('mdError').className = 'val-alert';
+    limpiarValidacion('mdFormWrap');
     if(!horario || fecha < hoy0){
       wrap.style.display = 'none'; btn.style.display = 'none';
       return;
@@ -418,20 +421,30 @@
     llenarCsel('cselDur', ops, null);
   }
 
+  const CAMPOS_RESERVA = [
+    ['cselTipo', 'fTipoRecurso', 'Tipo de recurso'],
+    ['cselHora', 'fHoraInicio',  'Hora de inicio'],
+    ['cselDur',  'fDuracion',    'Tiempo aproximado'],
+  ];
+
   async function guardarReserva(){
     const btn = document.getElementById('btnApartar');
-    const err = document.getElementById('mdError');
-    err.className = 'val-alert';
+    limpiarValidacion('mdFormWrap');
+    const faltan = [];
+    CAMPOS_RESERVA.forEach(([csel, oculto, etiqueta])=>{
+      if(!document.getElementById(oculto).value) marcarCselError(csel, etiqueta, faltan);
+    });
+    const motivo = document.getElementById('fMotivo').value.trim();
+    if(!motivo) marcarError('fMotivo','Motivo de la solicitud',faltan);
+    if(faltan.length){
+      mostrarFaltantes('mdError', faltan);
+      return;
+    }
     const tipo = document.getElementById('fTipoRecurso').value;
     const hora = document.getElementById('fHoraInicio').value;
     const dur = document.getElementById('fDuracion').value;
-    const motivo = document.getElementById('fMotivo').value.trim();
-    if(!tipo || !hora || !dur || !motivo){
-      err.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> Completa el tipo de recurso, la hora, el tiempo aproximado y el motivo.';
-      err.className = 'val-alert show';
-      return;
-    }
     btn.disabled = true;
+    btnCargando(btn, true);
     try{
       const fd = new FormData();
       fd.append('recurso', RECURSO);
@@ -445,18 +458,17 @@
       });
       const data = await res.json();
       if(!res.ok || !data.ok){
-        err.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> ' + (data.error || 'No se pudo guardar.');
-        err.className = 'val-alert show';
+        mostrarAviso('mdError', data.error || 'No se pudo guardar.');
         return;
       }
       cerrarModalDia();
       mostrarToast('Horario apartado. Queda en espera de autorización de T.I.', 'ok');
       cargarMes();
     }catch(e){
-      err.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> Error de conexión, inténtalo de nuevo.';
-      err.className = 'val-alert show';
+      mostrarAviso('mdError', 'Error de conexión, inténtalo de nuevo.');
     }finally{
       btn.disabled = false;
+      btnCargando(btn, false);
     }
   }
 
@@ -466,8 +478,12 @@
 
   window.responder = async function(id, accion){
     const necesitaMotivo = accion === 'REC' || accion === 'CAN';
-    const motivo = necesitaMotivo ? (document.getElementById('motivo-' + id).value || '').trim() : '';
+    const campoMotivo = necesitaMotivo ? document.getElementById('motivo-' + id) : null;
+    if(campoMotivo) campoMotivo.classList.remove('error');
+    const motivo = campoMotivo ? (campoMotivo.value || '').trim() : '';
     if(necesitaMotivo && !motivo){
+      marcarError(campoMotivo);
+      campoMotivo.focus();
       mostrarToast(accion === 'CAN' ? 'Escribe el motivo de la cancelación' : 'Escribe el motivo del rechazo', 'err');
       return;
     }

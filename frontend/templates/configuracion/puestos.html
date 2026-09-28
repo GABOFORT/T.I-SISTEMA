@@ -10,7 +10,21 @@
 </style>
 {% endblock %}
 
+{% block sin_acceso %}
+  {% if not niveles.consultar %}
+  <div class="aviso-sin-acceso">
+    <div class="fc-icon"><svg class="icon icon-xl" aria-hidden="true"><use href="#ic-lock"/></svg></div>
+    <div class="fc-title">No tienes acceso a este módulo</div>
+    <p class="fc-hint">
+      Tu nivel de acceso actual no incluye el permiso de <strong>consulta</strong> para esta pantalla.
+      Solicítalo al administrador del sistema desde Configuración &rsaquo; Niveles.
+    </p>
+  </div>
+  {% endif %}
+{% endblock %}
+
 {% block contenido %}
+{% if niveles.consultar %}
 
       <div class="cfg-section">
         <div class="cfg-sec-hdr">
@@ -18,7 +32,11 @@
             <div class="cfg-sec-title">Puestos de la Empresa</div>
             <div class="cfg-sec-sub">Catálogo de puestos/niveles que se asignan a cada usuario y se imprimen en los reportes (F-CECSA-TI-08, etc.)</div>
           </div>
+          {% if niveles.crear %}
           <button class="btn-nuevo" onclick="abrirPuesto()"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Puesto</button>
+          {% else %}
+          <button type="button" class="btn-nuevo btn-bloqueado" data-tip="Tu nivel de acceso no permite crear puestos"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Puesto</button>
+          {% endif %}
         </div>
         <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
@@ -39,11 +57,15 @@
                 <td class="cell-status" data-l="Estatus">{% if p.estatus == 'ACT' %}<span class="eb-act">ACTIVO</span>{% else %}<span class="eb-ina">INACTIVO</span>{% endif %}</td>
                 <td class="tc cell-actions" data-l="Acciones">
                   <div class="actions">
+                    {% if niveles.modificar %}
                     <button class="ab ab-edit" title="Editar"
                       data-id="{{ p.id_puesto }}"
                       data-nombre="{{ p.nombre_puesto }}"
                       data-est="{{ p.estatus }}"
                       onclick="editarPuestoBtn(this)"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
+                    {% else %}
+                    <button type="button" class="ab ab-edit btn-bloqueado" data-tip="Sin permiso para modificar" aria-label="Editar (sin permiso)"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
+                    {% endif %}
                   </div>
                 </td>
               </tr>
@@ -57,6 +79,7 @@
   </div>
         </div>
       </div>
+{% endif %}
 {% endblock %}
 
 {% block fuera_layout %}
@@ -104,8 +127,6 @@
 
   function abrir(id){ document.getElementById(id).classList.add('open'); }
   function cerrar(id){ document.getElementById(id).classList.remove('open'); }
-  /* Escape, clic fuera, foco y bloqueo del fondo los gestiona app.js
-     para todos los modales: un solo Escape cierra solo el modal activo. */
   function cerrarFuera(e,id){ if(e.target===document.getElementById(id)) cerrar(id); }
 
   function abrirPuesto(){

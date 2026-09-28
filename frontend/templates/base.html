@@ -6,7 +6,6 @@
   <meta name="color-scheme" content="dark light">
   <title>{% block titulo %}T.I Sistema{% endblock %} — T.I Sistema</title>
 
-  {# El tema se aplica antes del primer pintado para evitar el destello #}
   <script src="{% static 'js/theme.js' %}?v=3"></script>
 
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='16' height='7' rx='1.5'/%3E%3Crect x='8' y='18' width='16' height='7' rx='1.5'/%3E%3Cpath d='M11.5 11.5h.01M11.5 21.5h.01'/%3E%3C/g%3E%3C/svg%3E">
@@ -14,12 +13,11 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=20">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=27">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
 
-{# ─────────── Sprite de iconos (Lucide) ─────────── #}
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
   <defs>
     <g id="i-base" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"></g>
@@ -76,13 +74,12 @@
 <div class="app-layout">
   <div class="sidebar-overlay" aria-hidden="true"></div>
 
-  {# ═══════════════ SIDEBAR ═══════════════ #}
   <aside class="sidebar" id="sidebar">
     <div class="sidebar-brand">
-      <div class="s-icon"><svg class="icon" aria-hidden="true"><use href="#ic-server"/></svg></div>
-      <div>
-        <div class="s-name">T.I SISTEMA</div>
-        <div class="s-sub">Soporte y servicios</div>
+      <img class="brand-mark" src="{% static 'img/CECSA Soporte_logo.jpg' %}" alt="CECSA" width="500" height="500">
+      <div class="brand-text">
+        <span class="s-name">T.I SISTEMA</span>
+        <span class="s-sub">Soporte y servicios</span>
       </div>
     </div>
 
@@ -100,7 +97,7 @@
         <a href="{% url 'tickets_seguimiento' %}" class="nav-item{% if ruta == 'tickets_seguimiento' %} active{% endif %}" data-label="Seguimiento">
           <span class="n-icon"><svg class="icon" aria-hidden="true"><use href="#ic-clipboard"/></svg></span><span>Seguimiento</span>
         </a>
-        <a href="{% url 'equipos_lista' %}" class="nav-item{% if ruta == 'equipos_lista' or ruta == 'equipo_nuevo' or ruta == 'equipo_editar' %} active{% endif %}" data-label="Equipos">
+        <a href="{% url 'equipos_lista' %}" class="nav-item{% if ruta == 'equipos_lista' %} active{% endif %}" data-label="Equipos">
           <span class="n-icon"><svg class="icon" aria-hidden="true"><use href="#ic-monitor"/></svg></span><span>Equipos</span>
         </a>
 
@@ -177,7 +174,6 @@
     </div>
   </aside>
 
-  {# ═══════════════ CONTENIDO ═══════════════ #}
   <div class="main-content">
     <header class="topbar">
       <div class="topbar-left">
@@ -231,7 +227,6 @@
         {% endif %}
       {% endblock %}
 
-      {# Las pantallas que dependen de un nivel de acceso definen este bloque #}
       {% block sin_acceso %}{% endblock %}
 
       {% block contenido %}{% endblock %}
@@ -244,9 +239,9 @@
 
 <div id="toastHost" role="status" aria-live="polite"></div>
 
-<script src="{% static 'js/app.js' %}?v=3"></script>
+<script src="{% static 'js/app.js' %}?v=6"></script>
 <script src="{% static 'js/sidebar.js' %}?v=3"></script>
-<script src="{% static 'js/notificaciones.js' %}?v=3"></script>
+<script src="{% static 'js/notificaciones.js' %}?v=4"></script>
 {% block extra_js %}{% endblock %}
 </body>
 </html>

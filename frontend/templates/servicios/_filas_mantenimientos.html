@@ -1,0 +1,23 @@
+{% for r in registros %}
+<tr>
+  <td class="cell-head" data-l="Equipo">{{ r.equipo|default:"—" }}</td>
+  <td class="cell-title" data-l="Descripción"><div class="tk-desc">{{ r.resumen|default:"—" }}</div></td>
+  <td data-l="Técnico">{{ r.tecnico|default:"—" }}</td>
+  <td data-l="Origen">{% if r.origen == 'ticket' %}<span class="origen-badge">Ticket #{{ r.id }}</span>{% else %}<span class="origen-badge">Independiente</span>{% endif %}</td>
+  <td class="tc cell-status" data-l="Estatus">
+    {% if r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
+    {% elif r.estatus == 'PTI' %}<span class="sbadge sb-proceso">Falta firma usuario</span>
+    {% else %}<span class="sbadge sb-pendiente">En diagnóstico</span>{% endif %}
+  </td>
+  <td class="txt-muted" data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
+  <td class="tc cell-actions" data-l="Reporte">
+    {% if r.estatus == 'PTI' %}<button type="button" class="btn-atender" onclick="abrirConsultarMant('{{ r.origen }}','{{ r.id }}')">Consultar</button>
+    {% elif r.estatus == 'FIN' %}
+      {% if r.origen == 'ticket' %}<a href="{% url 'reporte_mantenimiento' r.id %}" target="_blank" class="btn-atender">Ver</a>
+      {% else %}<a href="{% url 'reporte_mantenimiento_independiente' r.id %}" target="_blank" class="btn-atender">Ver</a>{% endif %}
+    {% else %}<span class="txt-muted">—</span>{% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="7"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-wrench"/></svg></div><div class="empty-txt">No hay mantenimientos registrados todavía.</div></div></td></tr>
+{% endfor %}

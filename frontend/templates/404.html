@@ -1,0 +1,50 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Página no encontrada — T.I Sistema</title>
+  <script src="{% static 'js/theme.js' %}?v=3"></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='16' height='7' rx='1.5'/%3E%3Crect x='8' y='18' width='16' height='7' rx='1.5'/%3E%3Cpath d='M11.5 11.5h.01M11.5 21.5h.01'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=26">
+  <style>
+    .err-code {
+      font-size: 3.5rem; font-weight: 700; line-height: 1;
+      color: var(--primary-text); letter-spacing: -.03em;
+      margin: 0 0 var(--space-3);
+    }
+    .err-titulo { font-size: var(--fs-h1); font-weight: 600; margin: 0 0 var(--space-3); color: var(--text-primary); }
+    .err-texto { color: var(--text-secondary); margin: 0 0 var(--space-6); }
+    .err-card { text-align: center; }
+    .err-card .btn-primary { display: inline-flex; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="login-bg">
+    <main class="login-card err-card">
+      <div class="login-logo">
+        <div class="icon-mark">
+          <svg class="icon icon-xl" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+          </svg>
+        </div>
+      </div>
+
+      <p class="err-code">404</p>
+      <h1 class="err-titulo">Esta página no existe</h1>
+      <p class="err-texto">
+        La dirección que abriste no corresponde a ninguna sección del sistema.
+        Puede que el enlace esté mal escrito o que el registro ya no esté disponible.
+      </p>
+
+      <a href="{% url 'dashboard' %}" class="btn-primary">
+        <svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+          <rect width="7" height="9" x="3" y="3" rx="1"/><rect width="7" height="5" x="14" y="3" rx="1"/><rect width="7" height="9" x="14" y="12" rx="1"/><rect width="7" height="5" x="3" y="16" rx="1"/>
+        </svg>
+        Ir al inicio
+      </a>
+    </main>
+  </div>
+</body>
+</html>

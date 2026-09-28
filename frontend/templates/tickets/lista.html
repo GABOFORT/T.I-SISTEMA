@@ -29,19 +29,19 @@
 <div class="tk-stats">
   <div class="tk-stat">
     <div class="tk-stat-icon ic-cyan"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-ticket"/></svg></div>
-    <div><div class="tk-stat-val">{{ stats.total }}</div><div class="tk-stat-lbl">Total</div></div>
+    <div><div class="tk-stat-val" data-stat="total">{{ stats.total }}</div><div class="tk-stat-lbl">Total</div></div>
   </div>
   <div class="tk-stat">
     <div class="tk-stat-icon ic-yellow"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-clock"/></svg></div>
-    <div><div class="tk-stat-val">{{ stats.pendiente }}</div><div class="tk-stat-lbl">Pendientes</div></div>
+    <div><div class="tk-stat-val" data-stat="pendiente">{{ stats.pendiente }}</div><div class="tk-stat-lbl">Pendientes</div></div>
   </div>
   <div class="tk-stat">
     <div class="tk-stat-icon ic-blue"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-refresh"/></svg></div>
-    <div><div class="tk-stat-val">{{ stats.proceso }}</div><div class="tk-stat-lbl">En proceso</div></div>
+    <div><div class="tk-stat-val" data-stat="proceso">{{ stats.proceso }}</div><div class="tk-stat-lbl">En proceso</div></div>
   </div>
   <div class="tk-stat">
     <div class="tk-stat-icon ic-green"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-check-circle"/></svg></div>
-    <div><div class="tk-stat-val">{{ stats.finalizado }}</div><div class="tk-stat-lbl">Finalizados</div></div>
+    <div><div class="tk-stat-val" data-stat="finalizado">{{ stats.finalizado }}</div><div class="tk-stat-lbl">Finalizados</div></div>
   </div>
 </div>
 
@@ -52,6 +52,17 @@
       <label class="sr-only" for="searchInput">Buscar tickets</label>
       <input type="search" id="searchInput" placeholder="Buscar por título, folio o área...">
     </div>
+          <form method="get" class="tk-rango" id="formRango">
+            <label class="sr-only" for="fDesde">Desde</label>
+            <input type="date" id="fDesde" name="desde" value="{{ filtro_desde }}" class="tk-select">
+            <span class="tk-rango-sep">a</span>
+            <label class="sr-only" for="fHasta">Hasta</label>
+            <input type="date" id="fHasta" name="hasta" value="{{ filtro_hasta }}" class="tk-select">
+            <button type="submit" class="btn-secondary btn-mini">Ver rango</button>
+            {% if filtro_topado %}
+            <span class="sbadge sb-pendiente" title="Se alcanzó el máximo de filas; acota el rango">Vista recortada</span>
+            {% endif %}
+          </form>
     <label class="sr-only" for="filterEstatus">Filtrar por estatus</label>
     <select class="tk-select" id="filterEstatus">
       <option value="">Todos los estatus</option>
@@ -60,8 +71,12 @@
       <option value="FIN">Finalizado</option>
     </select>
   </div>
-  {% if niveles.crear %}
+  {% if niveles.crear and equipos %}
   <button class="btn-nuevo" onclick="abrirModalNuevo()">
+    <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
+  </button>
+  {% elif niveles.crear %}
+  <button type="button" class="btn-nuevo btn-bloqueado" data-tip="No tienes ningún equipo de cómputo asignado. Pide al área de T.I que registre tu equipo para poder levantar tickets.">
     <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
   </button>
   {% else %}
@@ -265,33 +280,102 @@
   <button class="lb-close" onclick="cerrarLb()" aria-label="Cerrar la imagen" title="Cerrar la imagen"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>
   <img id="lbImg" src="" alt="">
 </div>
+
+{% if niveles.eliminar %}
+<div class="modal-overlay" id="modalCancelar">
+  <div class="modal modal-sm modal-peligro">
+    <div class="modal-header">
+      <h2>
+        <span class="mh-icono"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg></span>
+        Cancelar ticket
+        <span class="folio" id="canTicketId"></span>
+      </h2>
+      <button type="button" class="modal-close" onclick="cerrarModalCancelar()" aria-label="Cerrar">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+    <form method="POST" id="formCancelar">
+      {% csrf_token %}
+      <div class="modal-body">
+        <div class="aviso aviso-peligro">
+          <svg class="icon icon-sm ap-icono" aria-hidden="true"><use href="#ic-alert"/></svg>
+          <div>
+            <b>Esta acción no se puede revertir</b>
+            <p>El ticket dejará de atenderse y <strong>quien lo levantó recibirá el motivo</strong> que escribas aquí.</p>
+          </div>
+        </div>
+        <div class="val-alert" id="valAlertCancelar"></div>
+        <div class="m-field">
+          <label for="canMotivo">Motivo de la cancelación <span class="req">*</span></label>
+          <textarea id="canMotivo" name="motivo" rows="4" maxlength="300" aria-required="true"
+                    data-contador="canConteo"
+                    placeholder="Ej. El equipo se reemplazó y el reporte ya no aplica."></textarea>
+          <div class="campo-pie">
+            <span>Sé concreto: es lo que verá la persona que lo reportó.</span>
+            <span class="contador" id="canConteo">0/300</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" onclick="cerrarModalCancelar()">Volver</button>
+        <button type="submit" class="btn-danger">Sí, cancelar ticket</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
 <script>
-  ['cselArea','cselDirigido'].forEach(initCsel);
-  document.getElementById('cselEquipo').querySelectorAll('.csel-option').forEach(opt=>{
-    opt.addEventListener('click',()=>{
-      const csel = document.getElementById('cselEquipo');
-      const val  = opt.dataset.value;
-      const nom  = opt.dataset.nombre || '';
-      csel.querySelector('.csel-val').textContent = opt.textContent.trim();
-      csel.querySelector('.csel-val').classList.toggle('csel-placeholder',!val);
-      document.getElementById('fEquipo').value       = val;
-      document.getElementById('fNombreEquipo').value = nom;
-      csel.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-      if(val) opt.classList.add('selected');
-      csel.classList.remove('open');
+  function abrirModalCancelar(boton) {
+    const modal = document.getElementById('modalCancelar');
+    if (!modal) return;
+    const id = boton.dataset.id;
+    document.getElementById('formCancelar').action = `/tickets/cancelar/${id}/`;
+    document.getElementById('canTicketId').textContent = '#' + id;
+    const motivo = document.getElementById('canMotivo');
+    motivo.value = '';
+    motivo.classList.remove('error');
+    motivo.dispatchEvent(new Event('input'));
+    btnCargando(document.querySelector('#formCancelar [type=submit]'), false);
+    document.getElementById('valAlertCancelar').classList.remove('show');
+    modal.classList.add('open');
+  }
+  function cerrarModalCancelar() {
+    document.getElementById('modalCancelar').classList.remove('open');
+  }
+  (function () {
+    const form = document.getElementById('formCancelar');
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      const campo = document.getElementById('canMotivo');
+      campo.classList.remove('error');
+      if (!campo.value.trim()) {
+        e.preventDefault();
+        campo.classList.add('error');
+        avisoValidacion('valAlertCancelar', 'Escribe el motivo de la cancelación para continuar.');
+        campo.focus();
+        return;
+      }
+      btnCargando(form.querySelector('[type=submit]'), true);
     });
-  });
+  })();
+
+  const CSEL_FIJABLES = ['cselArea','cselDirigido','cselEquipo'];
+  CSEL_FIJABLES.forEach(id=>initCsel(id));
   function resetCselEquipo(){
-    const csel = document.getElementById('cselEquipo');
-    csel.querySelector('.csel-val').textContent='— Selecciona un equipo —';
-    csel.querySelector('.csel-val').classList.add('csel-placeholder');
-    document.getElementById('fEquipo').value='';
-    document.getElementById('fNombreEquipo').value='';
-    csel.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-    csel.classList.remove('error','open');
+    resetCsel('cselEquipo','— Selecciona un equipo —');
+  }
+  function equiposPropios(){
+    return document.querySelectorAll('#cselEquipo .csel-option:not(.placeholder-opt)');
+  }
+  function aplicarBloqueos(){
+    document.getElementById('cselArea').classList
+      .toggle('locked', !!document.getElementById('fArea').value);
+    document.getElementById('cselDirigido').classList.add('locked');
+    document.getElementById('cselEquipo').classList
+      .toggle('locked', equiposPropios().length <= 1);
   }
   function previewFoto(input,n){
     const file=input.files[0];
@@ -319,13 +403,11 @@
   const USUARIO_AREA = "{{ usuario_area|escapejs }}";
   function abrirModalNuevo(){
     cerrarModal();
-    const cselArea = document.getElementById('cselArea');
-    if(USUARIO_AREA){
-      setCsel('cselArea', USUARIO_AREA);
-      cselArea.classList.add('locked');
-    } else {
-      cselArea.classList.remove('locked');
-    }
+    if(USUARIO_AREA) setCsel('cselArea', USUARIO_AREA);
+    setCsel('cselDirigido', 'T.I');
+    const propios = equiposPropios();
+    if(propios.length === 1) setCsel('cselEquipo', propios[0].dataset.value);
+    aplicarBloqueos();
     abrirModal();
   }
   function cerrarModal(){
@@ -339,8 +421,8 @@
     document.querySelector('.btn-cancel').textContent = 'Cancelar';
     limpiarErrores();
     form.reset();
-    ['cselArea','cselDirigido'].forEach(resetCsel);
-    document.getElementById('cselArea').classList.remove('locked');
+    ['cselArea','cselDirigido'].forEach(id=>resetCsel(id));
+    CSEL_FIJABLES.forEach(id=>document.getElementById(id).classList.remove('locked'));
     resetCselEquipo();
     limpiarTodasFotos();
   }
@@ -405,6 +487,7 @@
       document.getElementById('fEquipo').value       = d.fk_equipo;
       document.getElementById('fNombreEquipo').value = d.fk_nombre_equipo;
     }
+    aplicarBloqueos();
     [1,2,3,4].forEach(n=>{
       if(d[`tiene_foto${n}`]){
         const img = document.getElementById('prevBig'+n);
@@ -474,24 +557,11 @@
   searchInput.addEventListener('input', filtrarTabla);
   filterEstatus.addEventListener('change', filtrarTabla);
 
-  let _htmlTickets = null;
-  async function actualizarTickets(){
-    const res = await fetch("{% url 'tickets_actualizacion' %}");
-    if(res.status === 403){ if(Number("{{ niveles.consultar|default:0 }}") === 1) location.reload(); return false; }
-    if(res.ok && Number("{{ niveles.consultar|default:0 }}") === 0){ location.reload(); return false; }
-    if(!res.ok) return false;
-    const data = await res.json();
-    if(data.tbody_html === _htmlTickets) return false;
-    _htmlTickets = data.tbody_html;
-    document.getElementById('ticketsTbody').innerHTML = data.tbody_html;
-    const vals = document.querySelectorAll('.tk-stat-val');
-    vals[0].textContent = data.stats.total;
-    vals[1].textContent = data.stats.pendiente;
-    vals[2].textContent = data.stats.proceso;
-    vals[3].textContent = data.stats.finalizado;
-    filtrarTabla();
-    return true;
-  }
-  crearSondeo(actualizarTickets);
+  autoActualizar({
+    url: "{% url 'tickets_actualizacion' %}",
+    destino: '#ticketsTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+    tras: filtrarTabla,
+  });
 </script>
 {% endblock %}

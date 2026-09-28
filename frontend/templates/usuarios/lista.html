@@ -33,21 +33,21 @@
           <div class="us-stat">
             <div class="us-stat-icon ic-blue"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-users"/></svg></div>
             <div>
-              <div class="us-stat-val">{{ stats.total }}</div>
+              <div class="us-stat-val" data-stat="total">{{ stats.total }}</div>
               <div class="us-stat-lbl">Total</div>
             </div>
           </div>
           <div class="us-stat">
             <div class="us-stat-icon ic-green"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-check-circle"/></svg></div>
             <div>
-              <div class="us-stat-val">{{ stats.activos }}</div>
+              <div class="us-stat-val" data-stat="activos">{{ stats.activos }}</div>
               <div class="us-stat-lbl">Activos</div>
             </div>
           </div>
           <div class="us-stat">
             <div class="us-stat-icon ic-red"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></div>
             <div>
-              <div class="us-stat-val">{{ stats.inactivos }}</div>
+              <div class="us-stat-val" data-stat="inactivos">{{ stats.inactivos }}</div>
               <div class="us-stat-lbl">Inactivos</div>
             </div>
           </div>
@@ -55,7 +55,7 @@
           <div class="us-stat">
             <div class="us-stat-icon" class="ic-purple"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-lock"/></svg></div>
             <div>
-              <div class="us-stat-val">{{ rol_stat.cantidad }}</div>
+              <div class="us-stat-val" data-stat="rol_{{ rol_stat.id_rol }}">{{ rol_stat.cantidad }}</div>
               <div class="us-stat-lbl">{{ rol_stat.descripcion }}</div>
             </div>
           </div>
@@ -101,56 +101,7 @@
               </tr>
             </thead>
             <tbody id="usuariosTbody">
-              {% for u in usuarios %}
-              <tr data-estatus="{{ u.8 }}" data-rol="{{ u.11 }}">
-                <td class="td-id cell-head" data-l="ID">{{ u.0 }}</td>
-                <td class="cell-title" data-l="Nombre / Usuario">
-                  <div class="td-user">
-                    <div class="u-avatar">{{ u.4|first|upper }}{{ u.5|first|upper }}</div>
-                    <div>
-                      <div class="u-nombre">{{ u.4 }} {{ u.5 }} {{ u.6 }}</div>
-                      <div class="u-username">@{{ u.1 }}</div>
-                    </div>
-                  </div>
-                </td>
-                <td class="td-email" data-l="Email">{{ u.3|default:"—" }}</td>
-                <td class="td-tel" data-l="Teléfono">{{ u.7|default:"—" }}</td>
-                <td data-l="Rol">
-                  {% if u.12 %}
-                  <span class="rbadge rb-default">{{ u.12 }}</span>
-                  {% else %}
-                  <span class="txt-muted">—</span>
-                  {% endif %}
-                </td>
-                <td data-l="Puesto">
-                  {% if u.14 %}
-                  <span style="font-size:.82rem">{{ u.14 }}</span>
-                  {% else %}
-                  <span class="txt-muted">—</span>
-                  {% endif %}
-                </td>
-                <td class="cell-status" data-l="Estatus">
-                  {% if u.8 == 'ACT' %}<span class="ebadge eb-act">ACTIVO</span>
-                  {% else %}<span class="ebadge eb-ina">INACTIVO</span>{% endif %}
-                </td>
-                <td class="cell-actions" data-l="Acciones">
-                  <div class="actions">
-                    <button onclick="verUsuario('{{ u.0 }}')" class="ab ab-view" aria-label="Ver detalle" title="Ver detalle"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-search"/></svg></button>
-                    {% if niveles.modificar %}
-                    <button onclick="editarUsuario('{{ u.0 }}')" class="ab ab-edit" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
-                    {% else %}
-                    <button type="button" class="ab ab-edit btn-bloqueado" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
-                    {% endif %}
-                  </div>
-                </td>
-              </tr>
-              {% empty %}
-              <tr>
-                <td colspan="8" class="sin-datos">
-                  No hay usuarios registrados. Da de alta el primero con <strong><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Usuario</strong>.
-                </td>
-              </tr>
-              {% endfor %}
+              {% include "usuarios/_filas.html" %}
             </tbody>
           </table>
   </div>
@@ -489,5 +440,11 @@
     searchInput.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); filtrarTabla(); } });
     filterRol.addEventListener('change', filtrarTabla);
     filterEstatus.addEventListener('change', filtrarTabla);
+  autoActualizar({
+    url: "{% url 'usuarios_actualizacion' %}",
+    destino: '#usuariosTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+    tras: filtrarTabla,
+  });
   </script>
 {% endblock %}

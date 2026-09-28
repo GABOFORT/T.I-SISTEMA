@@ -1,0 +1,41 @@
+{% for eq in equipos %}
+<tr data-tipo="{{ eq.2 }}" data-estatus="{{ eq.7 }}" data-id="{{ eq.0 }}" data-nombre="{{ eq.1 }}" data-serie="{{ eq.5|default:'' }}">
+  <td class="td-id cell-head" data-l="ID">{{ eq.0 }}</td>
+  <td class="td-nombre cell-title" data-l="Nombre / Área">
+    <strong>{{ eq.1 }}</strong>
+    <span>{{ eq.3|default:"" }}{% if eq.3 and eq.4 %} / {% endif %}{{ eq.4|default:"" }}</span>
+  </td>
+  <td data-l="Tipo">
+    {% if eq.2 == 'Laptop' %}<span class="tbadge tb-laptop">Laptop</span>
+    {% elif eq.2 == 'PC' %}<span class="tbadge tb-pc">PC</span>
+    {% elif eq.2 == 'Servidor' %}<span class="tbadge tb-servidor">Servidor</span>
+    {% elif eq.2 == 'Impresora' %}<span class="tbadge tb-impresora">Impresora</span>
+    {% else %}<span class="tbadge">{{ eq.2 }}</span>{% endif %}
+  </td>
+  <td data-l="Marca / Modelo">{{ eq.3|default:"—" }} / {{ eq.4|default:"—" }}</td>
+  <td class="td-serie" data-l="No. Serie">{{ eq.5|default:"—" }}</td>
+  <td data-l="Usuario Asignado">
+    {% if eq.6 %}{{ eq.6 }}
+    {% elif eq.2 == 'Impresora' or eq.2 == 'Servidor' %}T.I
+    {% else %}Sin asignar{% endif %}
+  </td>
+  <td class="cell-status" data-l="Estatus">
+    {% if eq.7 == 'ACT' %}<span class="ebadge eb-act">ACTIVO</span>
+    {% else %}<span class="ebadge eb-ina">INACTIVO</span>{% endif %}
+  </td>
+  <td class="cell-actions" data-l="Acciones"><div class="actions">
+    <button onclick="verEquipo('{{ eq.0 }}')" class="ab ab-view" aria-label="Ver detalle" title="Ver detalle"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-search"/></svg></button>
+    {% if niveles.modificar %}
+    <button onclick="editarEquipo('{{ eq.0 }}')" class="ab ab-edit" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
+    {% else %}
+    <button type="button" class="ab ab-edit btn-bloqueado" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
+    {% endif %}
+  </div></td>
+</tr>
+{% empty %}
+<tr>
+  <td colspan="8" class="sin-datos">
+    No hay equipos registrados. Da de alta el primero con <strong><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</strong>.
+  </td>
+</tr>
+{% endfor %}

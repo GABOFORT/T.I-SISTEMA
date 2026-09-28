@@ -1,0 +1,34 @@
+{% for r in registros %}
+<tr>
+  <td data-l="Servicio">
+    {% if r.tipo == 'mantenimiento' %}<span class="tbadge tb-mant">Mantenimiento</span>
+    {% elif r.tipo == 'respaldo' %}<span class="tbadge tb-resp">Respaldo</span>
+    {% else %}<span class="tbadge tb-cp">Cambio de Pieza</span>{% endif %}
+  </td>
+  <td data-l="Equipo">{{ r.equipo|default:"—" }}</td>
+  <td data-l="Detalle"><div class="tk-desc">{{ r.resumen|default:"—" }}</div></td>
+  <td class="tc txt-muted"  data-l="Ticket">
+    {% if r.fk_ticket %}#{{ r.fk_ticket }}{% else %}Independiente{% endif %}
+  </td>
+  <td class="tc cell-status" data-l="Estatus">
+    {% if r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
+    {% elif r.estatus == 'PTI' and r.firmable_aqui %}<span class="sbadge sb-pendiente">Pendiente tu firma</span>
+    {% elif r.estatus == 'PTI' %}<span class="sbadge sb-esperando">Firma en el ticket</span>
+    {% else %}<span class="sbadge sb-esperando">En proceso</span>{% endif %}
+  </td>
+  <td class="fecha-cell txt-muted"  data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
+  <td class="tc cell-actions" data-l="Acciones">
+    {% if r.estatus == 'PTI' and r.firmable_aqui %}
+    <button type="button" class="btn-atender" onclick="abrirFirma('{{ r.tipo }}','{{ r.id }}')">Firmar</button>
+    {% elif r.estatus == 'PTI' and not r.firmable_aqui %}
+    <a href="{% url 'tickets_seguimiento' %}" class="btn-atender" style="opacity:.85">Ir al ticket</a>
+    {% elif r.tipo == 'mantenimiento' or r.estatus == 'FIN' %}
+    <button type="button" class="btn-atender" style="opacity:.75" onclick="abrirFirma('{{ r.tipo }}','{{ r.id }}',true)">Ver</button>
+    {% else %}<span class="txt-muted">—</span>{% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="7"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-monitor"/></svg></div><div class="empty-txt">
+  {% if sin_equipos %}No tienes ningún equipo asignado en el sistema todavía.{% else %}Aún no hay servicios registrados para tu equipo.{% endif %}
+</div></div></td></tr>
+{% endfor %}

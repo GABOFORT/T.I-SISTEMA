@@ -36,31 +36,8 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
   <div class="tbl-scroll">
     <table>
           <thead><tr><th>Equipo</th><th>Detalle</th><th>Tipo</th><th>Técnico</th><th>Origen</th><th class="tc">Estatus</th><th>Fecha</th><th class="tc">Acciones</th></tr></thead>
-          <tbody>
-            {% for r in registros %}
-            <tr>
-              <td class="cell-head" data-l="Equipo">{{ r.equipo|default:"—" }}</td>
-              <td class="cell-title" data-l="Detalle"><div class="tk-desc">{{ r.resumen }}</div></td>
-              <td data-l="Tipo">{% if r.tipo_solicitud == 'PROGRAMADA' %}<span class="tipo-badge tipo-prog">Programada</span>{% else %}<span class="tipo-badge tipo-esp">Esporádico</span>{% endif %}</td>
-              <td data-l="Técnico">{{ r.tecnico|default:"—" }}</td>
-              <td data-l="Origen">{% if r.fk_ticket %}<span class="origen-badge">Ticket #{{ r.fk_ticket }}</span>{% else %}<span class="origen-badge">Independiente</span>{% endif %}</td>
-              <td class="tc cell-status" data-l="Estatus">
-                {% if r.estatus == 'ABIERTO' %}<span class="sbadge sb-abierto">Pendiente de completar</span>
-                {% elif r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
-                {% elif r.estatus == 'PTI' %}<span class="sbadge sb-proceso">Falta firma usuario</span>
-                {% else %}<span class="sbadge sb-pendiente">Pendiente</span>{% endif %}
-              </td>
-              <td class="txt-muted" data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
-              <td class="tc cell-actions" data-l="Acciones">
-                {% if r.estatus == 'ABIERTO' %}<button type="button" class="btn-atender" onclick="abrirCompletar('{{ r.id }}')">Completar</button>
-                {% elif r.estatus == 'PTI' %}<button type="button" class="btn-atender" onclick="abrirConsultarResp('{{ r.id }}')">Consultar</button>
-                {% elif r.estatus == 'FIN' %}<a href="{% url 'reporte_respaldo' r.id %}" target="_blank" class="btn-atender">Ver</a>
-                {% else %}<span class="txt-muted">—</span>{% endif %}
-              </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="8"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-drive"/></svg></div><div class="empty-txt">No hay respaldos registrados todavía.</div></div></td></tr>
-            {% endfor %}
+          <tbody id="respaldosTbody">
+            {% include "servicios/_filas_respaldos.html" %}
           </tbody>
         </table>
   </div>
@@ -398,37 +375,8 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
    'cselTipoSolicitud','cselTipoSolicitudComp','cselServidorComp',
    'cselSolicitante'].forEach(id=>initCsel(id));
 
-  let trazosR = [], dibujandoR = false;
-  function iniciarCanvasR(){
-    const canvas = document.getElementById('canvasFirmaR');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width; canvas.height = rect.height;
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-    canvas.onpointerdown = e=>{
-      dibujandoR = true;
-      const r = canvas.getBoundingClientRect();
-      trazosR.push([{x:e.clientX-r.left, y:e.clientY-r.top}]);
-      ctx.beginPath(); ctx.moveTo(e.clientX-r.left, e.clientY-r.top);
-      document.getElementById('firmaWrapR').classList.add('firmado');
-    };
-    canvas.onpointermove = e=>{
-      if(!dibujandoR) return;
-      const r = canvas.getBoundingClientRect();
-      const x=e.clientX-r.left, y=e.clientY-r.top;
-      trazosR[trazosR.length-1].push({x,y}); ctx.lineTo(x,y); ctx.stroke();
-    };
-    if (!canvas.dataset.evtSuelta) {
-      canvas.dataset.evtSuelta = '1';
-      window.addEventListener('pointerup', ()=>{ dibujandoR=false; });
-    }
-  }
-  window.limpiarFirmaR = function(){
-    trazosR = [];
-    const canvas = document.getElementById('canvasFirmaR');
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('firmaWrapR').classList.remove('firmado');
-  };
+  const trazosR = crearFirma('canvasFirmaR', 'firmaWrapR');
+  window.limpiarFirmaR = function(){ trazosR.limpiar(); };
 
   function abrirNuevo(){
     limpiarFirmaR();
@@ -437,51 +385,34 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     resetCsel('cselEquipo'); resetCsel('cselTipoSolicitud'); resetCsel('cselTipoBackup');
     resetCsel('cselSolicitante');
     resetCsel('cselPeriodicidad'); resetCsel('cselNivelBackup');
-    limpiarErroresNuevo();
+    limpiarValidacion('formNuevo');
     document.getElementById('modalNuevo').classList.add('open');
-    setTimeout(iniciarCanvasR, 60);
   }
   function cerrarNuevo(){ document.getElementById('modalNuevo').classList.remove('open'); }
-  function limpiarErroresNuevo(){
-    document.querySelectorAll('#formNuevo .error').forEach(e=>e.classList.remove('error'));
-    document.getElementById('valAlert').classList.remove('show');
-    document.getElementById('valList').innerHTML = '';
-  }
-  function marcarErrorNuevo(id, label, lista){
-    document.getElementById(id).classList.add('error');
-    lista.push(label);
-  }
-  function marcarCselErrorNuevo(id, label, lista){
-    document.getElementById(id).classList.add('error');
-    lista.push(label);
-  }
 
   // envío real de formulario (navegación completa): el mensaje de éxito/error
   // de Django se ve en la página siguiente sin que un fetch+reload se lo coma.
   function prepararEnvioR(form){
-    limpiarErroresNuevo();
+    limpiarValidacion(form);
     const horaInicio = document.getElementById('fHoraInicio').value;
     const horaFin = document.getElementById('fHoraFin').value;
     const errores = [];
-    if(!document.getElementById('fSolicitante').value) marcarCselErrorNuevo('cselSolicitante','Solicitante',errores);
-    if(!document.getElementById('fEquipo').value) marcarCselErrorNuevo('cselEquipo','Nombre del Equipo',errores);
-    if(!document.getElementById('fTipoSolicitud').value) marcarCselErrorNuevo('cselTipoSolicitud','Tipo de Solicitud',errores);
-    if(!document.getElementById('fRuta').value.trim()) marcarErrorNuevo('fRuta','Ruta si es unidad compartida',errores);
-    if(!document.getElementById('fArchivos').value.trim()) marcarErrorNuevo('fArchivos','Archivos a respaldar',errores);
-    if(!document.getElementById('fSo').value.trim()) marcarErrorNuevo('fSo','Sistema Operativo',errores);
-    if(!document.getElementById('fTipoBackup').value) marcarCselErrorNuevo('cselTipoBackup','Tipo de Backup',errores);
-    if(!document.getElementById('fGbRespaldar').value.trim()) marcarErrorNuevo('wrapGbRespaldar','Total GB a respaldar',errores);
-    if(!document.getElementById('fPeriodicidad').value) marcarCselErrorNuevo('cselPeriodicidad','Periodicidad',errores);
-    if(!document.getElementById('fNivelBackup').value) marcarCselErrorNuevo('cselNivelBackup','Nivel de Backup',errores);
-    if(!document.getElementById('fAgenda').value.trim()) marcarErrorNuevo('fAgenda','Agenda',errores);
-    if(!horaInicio) marcarErrorNuevo('fHoraInicio','Hora de inicio',errores);
-    if(!horaFin) marcarErrorNuevo('fHoraFin','Hora de fin',errores);
-    if(trazosR.length === 0) errores.push('Tu firma');
+    if(!document.getElementById('fSolicitante').value) marcarCselError('cselSolicitante','Solicitante',errores);
+    if(!document.getElementById('fEquipo').value) marcarCselError('cselEquipo','Nombre del Equipo',errores);
+    if(!document.getElementById('fTipoSolicitud').value) marcarCselError('cselTipoSolicitud','Tipo de Solicitud',errores);
+    if(!document.getElementById('fRuta').value.trim()) marcarError('fRuta','Ruta si es unidad compartida',errores);
+    if(!document.getElementById('fArchivos').value.trim()) marcarError('fArchivos','Archivos a respaldar',errores);
+    if(!document.getElementById('fSo').value.trim()) marcarError('fSo','Sistema Operativo',errores);
+    if(!document.getElementById('fTipoBackup').value) marcarCselError('cselTipoBackup','Tipo de Backup',errores);
+    if(!document.getElementById('fGbRespaldar').value.trim()) marcarError('wrapGbRespaldar','Total GB a respaldar',errores);
+    if(!document.getElementById('fPeriodicidad').value) marcarCselError('cselPeriodicidad','Periodicidad',errores);
+    if(!document.getElementById('fNivelBackup').value) marcarCselError('cselNivelBackup','Nivel de Backup',errores);
+    if(!document.getElementById('fAgenda').value.trim()) marcarError('fAgenda','Agenda',errores);
+    if(!horaInicio) marcarError('fHoraInicio','Hora de inicio',errores);
+    if(!horaFin) marcarError('fHoraFin','Hora de fin',errores);
+    if(trazosR.length === 0) marcarError('firmaWrapR','Tu firma',errores);
     if(errores.length > 0){
-      const lista = document.getElementById('valList');
-      errores.forEach(e=>{ const li=document.createElement('li'); li.textContent=e; lista.appendChild(li); });
-      document.getElementById('valAlert').classList.add('show');
-      document.querySelector('#modalNuevo .modal').scrollTop = 0;
+      mostrarFaltantes('valAlert', errores);
       return false;
     }
     document.getElementById('fHorario').value = `${hora24a12(horaInicio)} - ${hora24a12(horaFin)}`;
@@ -489,49 +420,9 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     return true;
   }
 
-  let trazosComp = [], dibujandoComp = false, idRespaldoComp = null;
-  function iniciarCanvasComp(){
-    const canvas = document.getElementById('canvasFirmaComp');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width; canvas.height = rect.height;
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-    canvas.onpointerdown = e=>{
-      dibujandoComp = true;
-      const r = canvas.getBoundingClientRect();
-      trazosComp.push([{x:e.clientX-r.left, y:e.clientY-r.top}]);
-      ctx.beginPath(); ctx.moveTo(e.clientX-r.left, e.clientY-r.top);
-      document.getElementById('firmaWrapComp').classList.add('firmado');
-    };
-    canvas.onpointermove = e=>{
-      if(!dibujandoComp) return;
-      const r = canvas.getBoundingClientRect();
-      const x=e.clientX-r.left, y=e.clientY-r.top;
-      trazosComp[trazosComp.length-1].push({x,y}); ctx.lineTo(x,y); ctx.stroke();
-    };
-    if (!canvas.dataset.evtSuelta) {
-      canvas.dataset.evtSuelta = '1';
-      window.addEventListener('pointerup', ()=>{ dibujandoComp=false; });
-    }
-  }
-  window.limpiarFirmaComp = function(){
-    trazosComp = [];
-    const canvas = document.getElementById('canvasFirmaComp');
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('firmaWrapComp').classList.remove('firmado');
-  };
-
-  function setCselComp(id, value){
-    if(!value) return;
-    const csel = document.getElementById(id);
-    const opt = csel.querySelector(`.csel-option[data-value="${value}"]`);
-    if(!opt) return;
-    csel.querySelector('.csel-val').textContent = opt.textContent;
-    csel.querySelector('.csel-val').classList.remove('csel-placeholder');
-    csel.querySelector('input[type=hidden]').value = value;
-    csel.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-    opt.classList.add('selected');
-  }
+  let idRespaldoComp = null;
+  const trazosComp = crearFirma('canvasFirmaComp', 'firmaWrapComp');
+  window.limpiarFirmaComp = function(){ trazosComp.limpiar(); };
 
   function poblarNombreEquipoComp(equipoTicket){
     const fijo = document.getElementById('servidorFijoComp');
@@ -548,7 +439,7 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     }
   }
   function poblarCamposComp(d, incluirTipoSolicitud){
-    document.getElementById('compInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${d.equipo || '—'}</div>`;
+    document.getElementById('compInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${esc(d.equipo || '—')}</div>`;
     poblarNombreEquipoComp(d.equipo);
     document.getElementById('fRutaComp').value = d.ruta_unidad_compartida || '';
     document.getElementById('fArchivosComp').value = d.archivos_respaldar || '';
@@ -567,13 +458,14 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     // blanco es solo un valor técnico por defecto (la columna no admite vacío), no una elección
     // real del usuario — debe escogerlo él mismo cada vez. En "Consultar" sí se muestra (ahí ya
     // refleja una elección real que quedó guardada al completar).
-    if(incluirTipoSolicitud) setCselComp('cselTipoSolicitudComp', d.tipo_solicitud);
-    setCselComp('cselTipoBackupComp', d.tipo_backup);
-    setCselComp('cselPeriodicidadComp', d.periodicidad);
-    setCselComp('cselNivelBackupComp', d.nivel_backup);
+    if(incluirTipoSolicitud) setCsel('cselTipoSolicitudComp', d.tipo_solicitud);
+    setCsel('cselTipoBackupComp', d.tipo_backup);
+    setCsel('cselPeriodicidadComp', d.periodicidad);
+    setCsel('cselNivelBackupComp', d.nivel_backup);
   }
   function abrirCompletar(idRespaldo){
-    idRespaldoComp = idRespaldo; trazosComp = [];
+    idRespaldoComp = idRespaldo;
+    trazosComp.limpiar();
     document.getElementById('modalCompletar').classList.remove('modal-consultar');
     document.querySelector('#modalCompletar .modal-header h2').textContent = 'Completar Respaldo';
     document.querySelector('#modalCompletar .btn-cancel').textContent = 'Cancelar';
@@ -583,7 +475,7 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     ].forEach(id=>document.getElementById(id).value='');
     resetCsel('cselTipoSolicitudComp'); resetCsel('cselTipoBackupComp');
     resetCsel('cselPeriodicidadComp'); resetCsel('cselNivelBackupComp');
-    limpiarErroresComp();
+    limpiarValidacion('formCompletar');
     document.getElementById('compInfo').innerHTML = 'Cargando…';
     document.getElementById('modalCompletar').classList.add('open');
     fetch(`/respaldos/datos/${idRespaldo}/`).then(r=>r.ok?r.json():null).then(d=>{
@@ -592,39 +484,25 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
       // en ese caso Tipo de Solicitud sí refleja una elección real y se debe mostrar.
       const yaGuardado = !!(d.ruta_unidad_compartida || d.archivos_respaldar || d.sistema_operativo);
       poblarCamposComp(d, yaGuardado);
-      setTimeout(iniciarCanvasComp, 50);
-    });
+    }).catch(()=>{ mostrarToast('No se pudo cargar la información. Revisa tu conexión e inténtalo de nuevo.', 'err'); });
   }
   function abrirConsultarResp(idRespaldo){
     document.getElementById('modalCompletar').classList.add('modal-consultar');
     document.querySelector('#modalCompletar .modal-header h2').innerHTML = 'Respaldo <span class="modal-consultar-badge"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg> SOLO LECTURA</span>';
     document.querySelector('#modalCompletar .btn-cancel').textContent = 'Cerrar';
-    document.getElementById('valAlertComp').classList.remove('show');
+    limpiarValidacion('formCompletar');
     document.getElementById('compInfo').innerHTML = 'Cargando…';
     document.getElementById('modalCompletar').classList.add('open');
     fetch(`/respaldos/datos/${idRespaldo}/`).then(r=>r.ok?r.json():null).then(d=>{
       if(!d) return;
       poblarCamposComp(d, true);
-    });
+    }).catch(()=>{ mostrarToast('No se pudo cargar la información. Revisa tu conexión e inténtalo de nuevo.', 'err'); });
   }
   function cerrarCompletar(){
     document.getElementById('modalCompletar').classList.remove('open');
     document.getElementById('modalCompletar').classList.remove('modal-consultar');
   }
 
-  function limpiarErroresComp(){
-    document.querySelectorAll('#formCompletar .error').forEach(e=>e.classList.remove('error'));
-    document.getElementById('valAlertComp').classList.remove('show');
-    document.getElementById('valListComp').innerHTML = '';
-  }
-  function marcarErrorComp(id, label, lista){
-    document.getElementById(id).classList.add('error');
-    lista.push(label);
-  }
-  function marcarCselErrorComp(id, label, lista){
-    document.getElementById(id).classList.add('error');
-    lista.push(label);
-  }
   function hora12a24(hora, ampm){
     let [h, m] = hora.split(':').map(Number);
     if(ampm === 'PM' && h !== 12) h += 12;
@@ -638,36 +516,38 @@ input[type=time]::-webkit-calendar-picker-indicator {filter:invert(1);cursor:poi
     return `${h12}:${String(m).padStart(2,'0')} ${ampm}`;
   }
   function prepararEnvioComp(form){
-    limpiarErroresComp();
+    limpiarValidacion(form);
     const horaInicio = document.getElementById('fHoraInicioComp').value;
     const horaFin = document.getElementById('fHoraFinComp').value;
     const errores = [];
-    if(!document.getElementById('fTipoSolicitudComp').value) marcarCselErrorComp('cselTipoSolicitudComp','Tipo de Solicitud',errores);
-    if(!document.getElementById('fRutaComp').value.trim()) marcarErrorComp('fRutaComp','Ruta si es unidad compartida',errores);
-    if(!document.getElementById('fArchivosComp').value.trim()) marcarErrorComp('fArchivosComp','Archivos a respaldar',errores);
+    if(!document.getElementById('fTipoSolicitudComp').value) marcarCselError('cselTipoSolicitudComp','Tipo de Solicitud',errores);
+    if(!document.getElementById('fRutaComp').value.trim()) marcarError('fRutaComp','Ruta si es unidad compartida',errores);
+    if(!document.getElementById('fArchivosComp').value.trim()) marcarError('fArchivosComp','Archivos a respaldar',errores);
     if(!document.getElementById('fServidorComp').value.trim()){
       document.getElementById('servidorFijoComp').classList.add('error');
       document.getElementById('cselServidorComp').classList.add('error');
       errores.push('Nombre del Equipo');
     }
-    if(!document.getElementById('fSoComp').value.trim()) marcarErrorComp('fSoComp','Sistema Operativo',errores);
-    if(!document.getElementById('fTipoBackupComp').value) marcarCselErrorComp('cselTipoBackupComp','Tipo de Backup',errores);
-    if(!document.getElementById('fGbRespaldarComp').value.trim()) marcarErrorComp('wrapGbRespaldarComp','Total GB a respaldar',errores);
-    if(!document.getElementById('fPeriodicidadComp').value) marcarCselErrorComp('cselPeriodicidadComp','Periodicidad',errores);
-    if(!document.getElementById('fNivelBackupComp').value) marcarCselErrorComp('cselNivelBackupComp','Nivel de Backup',errores);
-    if(!document.getElementById('fAgendaComp').value.trim()) marcarErrorComp('fAgendaComp','Agenda',errores);
-    if(!horaInicio) marcarErrorComp('fHoraInicioComp','Hora de inicio',errores);
-    if(!horaFin) marcarErrorComp('fHoraFinComp','Hora de fin',errores);
+    if(!document.getElementById('fSoComp').value.trim()) marcarError('fSoComp','Sistema Operativo',errores);
+    if(!document.getElementById('fTipoBackupComp').value) marcarCselError('cselTipoBackupComp','Tipo de Backup',errores);
+    if(!document.getElementById('fGbRespaldarComp').value.trim()) marcarError('wrapGbRespaldarComp','Total GB a respaldar',errores);
+    if(!document.getElementById('fPeriodicidadComp').value) marcarCselError('cselPeriodicidadComp','Periodicidad',errores);
+    if(!document.getElementById('fNivelBackupComp').value) marcarCselError('cselNivelBackupComp','Nivel de Backup',errores);
+    if(!document.getElementById('fAgendaComp').value.trim()) marcarError('fAgendaComp','Agenda',errores);
+    if(!horaInicio) marcarError('fHoraInicioComp','Hora de inicio',errores);
+    if(!horaFin) marcarError('fHoraFinComp','Hora de fin',errores);
     if(errores.length > 0){
-      const lista = document.getElementById('valListComp');
-      errores.forEach(e=>{ const li=document.createElement('li'); li.textContent=e; lista.appendChild(li); });
-      document.getElementById('valAlertComp').classList.add('show');
-      document.querySelector('#modalCompletar .modal').scrollTop = 0;
+      mostrarFaltantes('valAlertComp', errores);
       return false;
     }
     document.getElementById('fHorarioComp').value = `${hora24a12(horaInicio)} - ${hora24a12(horaFin)}`;
     document.getElementById('firmaJsonComp').value = trazosComp.length > 0 ? JSON.stringify(trazosComp) : '';
     return true;
   }
+  autoActualizar({
+    url: "{% url 'respaldos_actualizacion' %}",
+    destino: '#respaldosTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+  });
 </script>
 {% endblock %}

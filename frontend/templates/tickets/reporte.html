@@ -4,7 +4,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Reporte de Mantenimiento — Ticket #{{ id_ticket }}</title>
+  <title>{{ reporte_pestana }} — Ticket #{{ id_ticket }}</title>
   <style>
     @page { size: letter; margin: 6mm 15mm 12mm 15mm; }
     * { box-sizing: border-box; }
@@ -79,12 +79,13 @@
       text-align: center; font-weight: 700; font-size: .85rem; margin: 22px 0 12px;
       text-transform: uppercase; letter-spacing: .5px;
     }
-    .campo-bloque { margin-bottom: 10px; font-size: .82rem; line-height: 1.6; }
-    .campo-bloque b { display: block; font-weight: 700; margin-bottom: 2px; }
+    .campo-bloque { margin-bottom: 6px; font-size: .82rem; line-height: 1.7; }
+    .campo-bloque b { font-weight: 700; }
+    .hallazgo-box { background: #fff3cd; border: 1px solid #e0b73a; border-radius: 4px; padding: 10px 14px; margin: 10px 0; font-size: .8rem !important; }
     .fotos-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 8px; }
     .fotos-grid img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center; }
-    .fotos-1 { grid-template-columns: minmax(0, 62%); justify-content: center; }
-    .fotos-3 img:nth-child(3) { grid-column: 1 / -1; width: calc(50% - 6px); margin-inline: auto; }
+    .fotos-1 img { grid-column: 1 / -1; width: calc(50% - 6px); justify-self: center; }
+    .fotos-3 img:nth-child(3) { grid-column: 1 / -1; width: calc(50% - 6px); justify-self: center; }
     .realizo { text-align: center; margin-top: 30px; font-size: .85rem; }
     #firmaCanvas { display: block; margin: 0 auto; }
     .realizo .nombre { font-weight: 700; border-top: 1px solid #000; display: inline-block; padding-top: 4px; margin-top: 6px; }
@@ -131,7 +132,7 @@
 <body>
   <div class="toolbar">
     {% if niveles.exportar %}
-    <a href="{% url 'reporte_mantenimiento_pdf' id_ticket %}" class="btn-guardar">💾 Guardar como PDF</a>
+    <a href="{{ reporte_url_pdf }}" class="btn-guardar">💾 Guardar como PDF</a>
     <button class="btn-imprimir" onclick="imprimirPdf(this)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>Imprimir</button>
     {% else %}
     <a class="btn-guardar btn-bloqueado">💾 Guardar como PDF</a>
@@ -145,7 +146,7 @@
       btn.disabled = true;
       btn.innerHTML = '⏳ Preparando…';
       const restaurar = function(){ btn.disabled = false; btn.innerHTML = textoOriginal; };
-      fetch("{% url 'reporte_mantenimiento_pdf' id_ticket %}")
+      fetch("{{ reporte_url_pdf }}")
         .then(function(resp){
           if(!resp.ok) throw new Error('No se pudo generar el PDF');
           return resp.blob();
@@ -179,9 +180,9 @@
         <td class="meta-cell">
           <table>
             <tr>
-              <td><b>Código:</b> F-CECSA-ST-06</td>
+              <td><b>Código:</b> {{ reporte_codigo }}</td>
               <td><b>Página:</b> <span class="pag-actual">1</span> de <span class="pag-total">1</span></td>
-              <td><b>Revisión:</b> 04 diciembre 2024</td>
+              <td><b>Revisión:</b> {{ reporte_revision }}</td>
             </tr>
           </table>
         </td>
@@ -189,7 +190,7 @@
       <tr>
         <td class="titulo-cell">
           <div class="subtitulo">CÓMPUTO Y ELECTRÓNICA DE COATZACOALCOS S.A. DE C.V.</div>
-          <div class="titulo-doc">FORMATO DE REPORTE DE MANTENIMIENTO A EQUIPOS</div>
+          <div class="titulo-doc">{{ reporte_titulo }}</div>
         </td>
       </tr>
     </table>
@@ -197,28 +198,33 @@
     <div class="campos bloque-atomico">
       <div class="campo"><b>LUGAR DE LA ACTIVIDAD:</b> {{ lugar_actividad|default:"—" }}</div>
       <div class="campo"><b>FECHA:</b> {{ fecha_cierre|date:"d/M/Y" }}</div>
+      {% if tipo_ticket %}<div class="campo"><b>TIPO DE SERVICIO:</b> {{ tipo_ticket }}</div>{% endif %}
       <div class="campo"><b>DESCRIPCIÓN DEL TRABAJO:</b> {{ descripcion_trabajo|default:"—" }}</div>
     </div>
 
     <div class="parrafo bloque-atomico">
-      <b>POR MEDIO DE LA PRESENTE SE REALIZA MANTENIMIENTO</b> {{ tipo_ticket|default:"—" }}
-      <b>AL EQUIPO DE COMPUTO</b> {{ nombre_equipo|default:"—" }} <b>A RESGUARDO DE</b> {{ creador_nombre }}
+      <b>POR MEDIO DE LA PRESENTE {{ reporte_accion }}</b> {{ nombre_equipo|default:"—" }}
+      <b>A RESGUARDO DE</b> {{ creador_nombre }}
     </div>
 
-    <div class="campo-bloque bloque-atomico"><b>Diagnóstico:</b> {{ diagnostico }}</div>
-    <div class="campo-bloque bloque-atomico"><b>Solución:</b> {{ solucion }}</div>
+    {% if diagnostico %}
+    <div class="campo-bloque bloque-atomico"><b>DIAGNÓSTICO:</b> {{ diagnostico }}</div>
+    {% endif %}
+    {% if solucion %}
+    <div class="campo-bloque bloque-atomico"><b>SOLUCIÓN:</b> {{ solucion }}</div>
+    {% endif %}
     {% if observacion %}
-    <div class="campo-bloque bloque-atomico"><b>Observación:</b> {{ observacion }}</div>
+    <div class="campo-bloque bloque-atomico"><b>OBSERVACIÓN:</b> {{ observacion }}</div>
+    {% endif %}
+    {% if hallazgo %}
+    <div class="hallazgo-box bloque-atomico"><b>⚠ Hallazgo pendiente de reemplazo:</b> {{ hallazgo }} — se generó un registro de Cambio de Pieza pendiente.</div>
     {% endif %}
 
-    {% if tiene_imagen_1 or tiene_imagen_2 or tiene_imagen_3 or tiene_imagen_4 %}
+    {% if evidencias %}
     <div class="bloque-fotos bloque-atomico">
       <div class="seccion-title">Evidencias Fotográficas</div>
-      <div class="fotos-grid fotos-{{ cantidad_imagenes }}">
-        {% if tiene_imagen_1 %}<img src="{% url 'atencion_imagen' id_ticket 1 %}" alt="Evidencia 1">{% endif %}
-        {% if tiene_imagen_2 %}<img src="{% url 'atencion_imagen' id_ticket 2 %}" alt="Evidencia 2">{% endif %}
-        {% if tiene_imagen_3 %}<img src="{% url 'atencion_imagen' id_ticket 3 %}" alt="Evidencia 3">{% endif %}
-        {% if tiene_imagen_4 %}<img src="{% url 'atencion_imagen' id_ticket 4 %}" alt="Evidencia 4">{% endif %}
+      <div class="fotos-grid fotos-{{ evidencias|length }}">
+        {% for url in evidencias %}<img src="{{ url }}" alt="Evidencia {{ forloop.counter }}">{% endfor %}
       </div>
     </div>
     {% endif %}
@@ -291,6 +297,9 @@
         const cs = getComputedStyle(el);
         return el.offsetHeight + parseFloat(cs.marginTop || 0) + parseFloat(cs.marginBottom || 0);
       };
+      const ajustarClaseFotos = grid => {
+        grid.className = grid.className.replace(/\s*fotos-\d+/g, '') + ' fotos-' + grid.children.length;
+      };
       const bloques = Array.from(hojaOriginal.children)
         .filter(el => el.classList.contains('bloque-atomico') && el !== encabezado);
       const paginas = [[]];
@@ -335,6 +344,7 @@
             gridContinuacion.className = grid.className;
             imgsRestantes.forEach(im => gridContinuacion.appendChild(im));
             bloqueContinuacion.appendChild(gridContinuacion);
+            [grid, gridContinuacion].forEach(ajustarClaseFotos);
 
             paginas[paginas.length - 1].push(bloque);   
             paginas.push([bloqueContinuacion]);           

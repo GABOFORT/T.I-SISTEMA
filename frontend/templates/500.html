@@ -1,0 +1,59 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>Error del sistema — T.I Sistema</title>
+  <script src="{% static 'js/theme.js' %}?v=3"></script>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='16' height='7' rx='1.5'/%3E%3Crect x='8' y='18' width='16' height='7' rx='1.5'/%3E%3Cpath d='M11.5 11.5h.01M11.5 21.5h.01'/%3E%3C/g%3E%3C/svg%3E">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=26">
+  <style>
+    .err-code {
+      font-size: 3.5rem; font-weight: 700; line-height: 1;
+      color: var(--danger); letter-spacing: -.03em;
+      margin: 0 0 var(--space-3);
+    }
+    .err-titulo { font-size: var(--fs-h1); font-weight: 600; margin: 0 0 var(--space-3); color: var(--text-primary); }
+    .err-texto { color: var(--text-secondary); margin: 0 0 var(--space-4); }
+    .err-nota { color: var(--text-muted); font-size: var(--fs-sm); margin: 0 0 var(--space-6); }
+    .err-card { text-align: center; }
+    .err-card .icon-mark { background: var(--danger); }
+    .err-acciones { display: flex; gap: var(--space-3); justify-content: center; flex-wrap: wrap; }
+    .err-acciones .btn-primary, .err-acciones .btn-secondary { display: inline-flex; text-decoration: none; }
+  </style>
+</head>
+<body>
+  <div class="login-bg">
+    <main class="login-card err-card">
+      <div class="login-logo">
+        <div class="icon-mark">
+          <svg class="icon icon-xl" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/>
+          </svg>
+        </div>
+      </div>
+
+      <p class="err-code">500</p>
+      <h1 class="err-titulo">Algo falló en el servidor</h1>
+      <p class="err-texto">
+        La operación no se completó. Si estabas guardando información,
+        vuelve a intentarlo: es probable que no se haya registrado.
+      </p>
+      <p class="err-nota">
+        Si vuelve a ocurrir, avisa al área de Sistemas indicando qué estabas haciendo.
+      </p>
+
+      <div class="err-acciones">
+        <button type="button" class="btn-primary" onclick="location.reload()">
+          <svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M3 12a9 9 0 0 1 9-9 9 9 0 0 1 6.36 2.64L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9 9 0 0 1-6.36-2.64L3 16"/><path d="M3 21v-5h5"/>
+          </svg>
+          Reintentar
+        </button>
+        <a href="/dashboard/" class="btn-secondary">Ir al inicio</a>
+      </div>
+    </main>
+  </div>
+</body>
+</html>

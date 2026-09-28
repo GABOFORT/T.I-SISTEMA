@@ -235,43 +235,62 @@
       <div class="cfg-section">
         <div class="cfg-sec-hdr">
           <div>
-            <h3 class="cfg-sec-title">Historial de Cambios de Equipos</h3>
-            <div class="cfg-sec-sub">Registro automático de todas las modificaciones realizadas a los equipos</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <span class="prox-badge">Próximamente</span>
-            <button class="btn-ghost-dis btn-bloqueado" data-tip="Disponible en una próxima versión"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-file"/></svg> Exportar</button>
+            <h3 class="cfg-sec-title">Historial de Cambios</h3>
+            <div class="cfg-sec-sub">Quién modificó qué y cuándo. Se registra automáticamente. Últimos 200 movimientos.</div>
           </div>
         </div>
         <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
     <table>
-            <thead><tr><th>Fecha / Hora</th><th>Equipo ID</th><th>Tipo de Cambio</th><th>Descripción</th><th>Realizado por</th></tr></thead>
-            <tbody><tr><td colspan="5"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-tag"/></svg></div><div class="empty-txt">El historial se registrará automáticamente cada vez que<br>se cree o modifique un equipo.<br><br><span class="prox-badge">Módulo en desarrollo</span></div></div></td></tr></tbody>
+            <thead><tr><th data-sort="fecha">Fecha / Hora</th><th data-sort="texto">Acción</th><th data-sort="texto">Registro</th><th>Detalle</th><th data-sort="texto">Realizado por</th><th class="cell-hide">Origen</th></tr></thead>
+            <tbody>
+              {% for h in historial %}
+              <tr>
+                <td class="fecha-cell" data-l="Fecha">{{ h.fecha|date:"d/m/Y H:i" }}</td>
+                <td data-l="Acción"><span class="sbadge sb-proceso">{{ h.accion }}</span></td>
+                <td data-l="Registro"><span class="tk-id">{{ h.tabla }} · {{ h.registro }}</span></td>
+                <td data-l="Detalle">{{ h.detalle }}</td>
+                <td data-l="Realizado por">{{ h.usuario }}</td>
+                <td class="cell-hide" data-l="Origen">{{ h.ip }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-tag"/></svg></div><div class="empty-txt">Todavía no hay movimientos registrados.<br>Aquí aparecerá cada cancelación, reapertura, reasignación<br>y cambio sobre usuarios, roles y niveles.</div></div></td></tr>
+              {% endfor %}
+            </tbody>
           </table>
   </div>
-          <div class="tbl-footer"><span>0 registros</span></div>
+          <div class="tbl-footer"><span>{{ historial|length }} registro{{ historial|length|pluralize }}</span></div>
         </div>
       </div>
       <div class="cfg-section">
         <div class="cfg-sec-hdr">
           <div>
             <h3 class="cfg-sec-title">Bitácora de Accesos</h3>
-            <div class="cfg-sec-sub">Registro de inicios y cierres de sesión de todos los usuarios del sistema</div>
-          </div>
-          <div style="display:flex;gap:8px;align-items:center">
-            <span class="prox-badge">Próximamente</span>
-            <button class="btn-ghost-dis btn-bloqueado" data-tip="Disponible en una próxima versión"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-file"/></svg> Exportar</button>
+            <div class="cfg-sec-sub">Inicios y cierres de sesión. Últimos 200 accesos.</div>
           </div>
         </div>
         <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
     <table>
-            <thead><tr><th>Fecha / Hora</th><th>Usuario</th><th>Nombre</th><th>Acción</th><th>IP / Dispositivo</th></tr></thead>
-            <tbody><tr><td colspan="5"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-tag"/></svg></div><div class="empty-txt">La bitácora registrará automáticamente cada inicio<br>y cierre de sesión de los usuarios.<br><br><span class="prox-badge">Módulo en desarrollo</span></div></div></td></tr></tbody>
+            <thead><tr><th data-sort="fecha">Fecha / Hora</th><th data-sort="texto">Usuario</th><th data-sort="texto">Acción</th><th class="cell-hide">Origen</th></tr></thead>
+            <tbody>
+              {% for a in accesos %}
+              <tr>
+                <td class="fecha-cell" data-l="Fecha">{{ a.fecha|date:"d/m/Y H:i" }}</td>
+                <td data-l="Usuario">{{ a.usuario }}</td>
+                <td data-l="Acción">
+                  {% if a.accion == 'LOGIN' %}<span class="sbadge sb-finalizado">Entró</span>
+                  {% else %}<span class="sbadge sb-pendiente">Salió</span>{% endif %}
+                </td>
+                <td class="cell-hide" data-l="Origen">{{ a.ip }}</td>
+              </tr>
+              {% empty %}
+              <tr><td colspan="4"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-tag"/></svg></div><div class="empty-txt">Todavía no hay accesos registrados.<br>El registro de entradas y salidas se activa junto con<br>el nuevo inicio de sesión seguro.</div></div></td></tr>
+              {% endfor %}
+            </tbody>
           </table>
   </div>
-          <div class="tbl-footer"><span>0 registros</span></div>
+          <div class="tbl-footer"><span>{{ accesos|length }} registro{{ accesos|length|pluralize }}</span></div>
         </div>
       </div>
 </div>

@@ -11,6 +11,16 @@
 (function () {
   'use strict';
 
+  /* ── Escapado de texto para el HTML que se arma en el navegador ──
+     Las plantillas de Django ya escapan lo que renderiza el servidor, pero
+     ese escape se pierde al concatenar cadenas y asignarlas con innerHTML.
+     Todo dato que venga del usuario pasa por aquí antes de interpolarse. */
+  var ESCAPES = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+  window.esc = function (valor) {
+    if (valor === null || valor === undefined) return '';
+    return String(valor).replace(/[&<>"']/g, function (c) { return ESCAPES[c]; });
+  };
+
   /* ── Iconos inline usados por los toasts ───────────────────── */
   var ICONOS = {
     ok:   '<svg class="icon" viewBox="0 0 24 24"><path d="M21.8 10A10 10 0 1 1 17 3.34"/><path d="m9 11 3 3L22 4"/></svg>',
@@ -119,6 +129,7 @@
     }
 
     trigger.addEventListener('keydown', function (e) {
+      if (csel.classList.contains('locked') || csel.closest('.modal-ver')) return;
       var abierta = csel.classList.contains('open');
 
       if (e.key === 'Enter' || e.key === ' ') {
@@ -262,7 +273,7 @@
     if (!csel) return;
     var valEl = csel.querySelector('.csel-val');
     if (valEl) {
-      valEl.textContent = texto || '— Selecciona —';
+      valEl.textContent = (typeof texto === 'string' && texto) ? texto : '— Selecciona —';
       valEl.classList.add('csel-placeholder');
     }
     ocultos(csel).forEach(function (i) { i.value = ''; });
@@ -345,11 +356,84 @@
 
   window.addEventListener('resize', function () { window.cerrarCselAbiertos(); });
 
-  /* marcarCselError(id, etiqueta, lista) — marca el campo y acumula el aviso */
+  /* ── Validacion de formularios ──
+     Las pantallas validan antes de enviar y todas avisan igual: el campo se
+     enmarca en rojo y el recuadro de arriba lista lo que falta. El aparato
+     vive aqui para que cada plantilla no lo vuelva a escribir.
+
+     marcarCselError(id, etiqueta, lista) — marca el desplegable propio.
+     marcarError(campo, etiqueta, lista)  — marca un campo o su envoltura.
+     limpiarValidacion(form)              — borra marcas y oculta el aviso.
+     mostrarFaltantes(alerta, faltantes)  — lista los campos que faltan.
+     mostrarAviso(alerta, mensaje)        — un solo aviso, para lo que responde
+                                            el servidor (traslapes, horarios). */
+  function nodo(ref) {
+    return typeof ref === 'string' ? document.getElementById(ref) : ref;
+  }
+
   window.marcarCselError = function (id, etiqueta, lista) {
     var csel = cselNodo(id);
     if (csel) csel.classList.add('error');
     if (lista && etiqueta) lista.push(etiqueta);
+  };
+
+  /* Un campo con prefijo, sufijo o tarjeta de firma no puede pintar su propio
+     borde: dentro de esas envolturas el input lleva `border: none !important`.
+     Por eso la marca sube a la envoltura, que es la que se ve. */
+  var ENVOLTURAS = '.prefix-wrap, .suffix-wrap, .input-wrap, .pass-wrap, .firma-wrap';
+
+  window.marcarError = function (campo, etiqueta, lista) {
+    var el = nodo(campo);
+    if (el) {
+      el.classList.add('error');
+      var envoltura = el.closest(ENVOLTURAS);
+      if (envoltura) envoltura.classList.add('error');
+    }
+    if (lista && etiqueta) lista.push(etiqueta);
+  };
+
+  window.limpiarValidacion = function (form) {
+    var f = nodo(form);
+    if (!f) return;
+    f.querySelectorAll('.error').forEach(function (el) { el.classList.remove('error'); });
+    var alerta = f.querySelector('.val-alert');
+    if (alerta) {
+      alerta.classList.remove('show');
+      alerta.innerHTML = '';
+    }
+  };
+
+  var ICONO_ALERTA = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> ';
+  var TITULO_FALTANTES = '<div class="val-alert-title">' + ICONO_ALERTA +
+    'Faltan los siguientes campos obligatorios:</div>';
+
+  /* Un aviso que nadie ve no sirve: se acerca sin importar si encabeza el
+     cuerpo del modal o si esta al final de un formulario largo. Con 'nearest'
+     no se mueve nada cuando ya estaba a la vista. */
+  function revelarAviso(caja) {
+    caja.classList.add('show');
+    caja.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  }
+
+  window.mostrarFaltantes = function (alerta, faltantes) {
+    var caja = nodo(alerta);
+    if (!caja) return;
+    caja.innerHTML = TITULO_FALTANTES + '<ul></ul>';
+    var lista = caja.querySelector('ul');
+    faltantes.forEach(function (texto) {
+      var li = document.createElement('li');
+      li.textContent = texto;
+      lista.appendChild(li);
+    });
+    revelarAviso(caja);
+  };
+
+  window.mostrarAviso = function (alerta, mensaje) {
+    var caja = nodo(alerta);
+    if (!caja) return;
+    caja.innerHTML = ICONO_ALERTA;
+    caja.appendChild(document.createTextNode(mensaje));
+    revelarAviso(caja);
   };
 
   // Un clic fuera cierra cualquier select abierto. El desplegable abierto ya
@@ -694,6 +778,63 @@
     (raiz || document).querySelectorAll('.firma-wrap canvas').forEach(sincronizarFirma);
   };
 
+  /* crearFirma(idCanvas, idWrap) — captura de firma para los modales.
+
+     Devuelve EL ARREGLO de trazos, no un objeto que lo contenga: así el código
+     que ya existe en las pantallas (`trazos.length === 0`, `JSON.stringify(trazos)`)
+     sigue funcionando sin cambiar una línea. limpiar() lo vacía en el sitio para
+     que esa misma referencia siga siendo válida.
+
+     El pointerup vive en el documento y se registra una sola vez: cuando un modal
+     se repinta con innerHTML el canvas se recrea, y un listener por canvas se
+     habría ido acumulando en cada apertura. */
+  var firmaActiva = null;
+
+  function puntoEn(canvas, e) {
+    var r = canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  }
+
+  window.crearFirma = function (idCanvas, idWrap) {
+    var canvas = document.getElementById(idCanvas);
+    var trazos = [];
+    trazos.limpiar = function () {};
+    if (!canvas) return trazos;
+
+    var ctx = canvas.getContext('2d');
+    var wrap = idWrap ? document.getElementById(idWrap) : canvas.closest('.firma-wrap');
+    sincronizarFirma(canvas);
+
+    canvas.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      firmaActiva = { canvas: canvas, ctx: ctx, trazos: trazos };
+      var p = puntoEn(canvas, e);
+      trazos.push([p]);
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      if (wrap) wrap.classList.add('firmado');
+    });
+
+    canvas.addEventListener('pointermove', function (e) {
+      if (!firmaActiva || firmaActiva.canvas !== canvas) return;
+      var p = puntoEn(canvas, e);
+      trazos[trazos.length - 1].push(p);
+      ctx.lineTo(p.x, p.y);
+      ctx.stroke();
+    });
+
+    trazos.limpiar = function () {
+      trazos.length = 0;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      if (wrap) wrap.classList.remove('firmado');
+    };
+
+    return trazos;
+  };
+
+  document.addEventListener('pointerup', function () { firmaActiva = null; });
+  document.addEventListener('pointercancel', function () { firmaActiva = null; });
+
   var tResize = null;
   window.addEventListener('resize', function () {
     if (!pila.length) return;                 // solo importa con un modal abierto
@@ -707,6 +848,8 @@
     opciones = opciones || {};
     var min = opciones.min || SONDEO_MIN;
     var max = opciones.max || SONDEO_MAX;
+    var enSegundoPlano = opciones.enSegundoPlano === true;
+    var conModalAbierto = opciones.conModalAbierto === true;
     var espera = min;
     var timer = null;
     var corriendo = false;
@@ -718,8 +861,12 @@
 
     function ejecutar() {
       if (corriendo) { programar(); return; }
-      if (document.hidden) { programar(); return; }
-      if (window.hayModalAbierto && window.hayModalAbierto()) { programar(); return; }
+      /* Con la pestana de fondo no hay nada que repintar y el navegador frena
+         los temporizadores igual; solo la campana pide seguir, porque su aviso
+         vale aunque no se este mirando. Un modal abierto tampoco se interrumpe:
+         repintar detras borraria lo que se esta capturando. */
+      if (document.hidden && !enSegundoPlano) { programar(); return; }
+      if (!conModalAbierto && window.hayModalAbierto && window.hayModalAbierto()) { programar(); return; }
 
       corriendo = true;
       Promise.resolve()
@@ -750,6 +897,57 @@
     };
   };
 
+  /* ── Listados que se refrescan solos ──
+     La pantalla se suscribe con la url que devuelve {tbody_html, stats} y el
+     destino donde va ese html. El sondeo pregunta cada pocos segundos y solo
+     se repinta cuando el html llego distinto, asi que el usuario no ve saltos
+     ni pierde el foco mientras trabaja. `tras` es lo que cada pantalla tenga
+     que rehacer despues, como volver a aplicar su buscador. */
+  function pintarContadores(stats) {
+    document.querySelectorAll('[data-stat]').forEach(function (el) {
+      var valor = stats[el.dataset.stat];
+      if (valor !== undefined && valor !== null) el.textContent = valor;
+    });
+  }
+
+  window.autoActualizar = function (opciones) {
+    var destino = typeof opciones.destino === 'string'
+      ? document.querySelector(opciones.destino)
+      : opciones.destino;
+    if (!destino) return null;
+    var ultimoHtml = null;
+
+    function refrescar() {
+      /* Pidiendo json, una sesion terminada responde 401 en vez de redirigir
+         al login: sin eso el sondeo recibia la pagina de login, no podia
+         leerla y se quedaba reintentando en silencio para siempre. */
+      return fetch(opciones.url + location.search, {
+        headers: { 'Accept': 'application/json' }
+      }).then(function (res) {
+        if (res.status === 401) { location.reload(); return false; }
+        /* El acceso pudo cambiar con la pantalla ya abierta. Si lo que el
+           servidor concede ahora no coincide con lo que se dibujo, la pagina
+           se rehace en vez de seguir mostrando algo que ya no corresponde. */
+        if (res.status === 403) {
+          if (opciones.consultaba) location.reload();
+          return false;
+        }
+        if (!res.ok) return false;
+        if (!opciones.consultaba) { location.reload(); return false; }
+        return res.json().then(function (datos) {
+          if (datos.tbody_html === ultimoHtml) return false;
+          ultimoHtml = datos.tbody_html;
+          destino.innerHTML = datos.tbody_html;
+          if (datos.stats) pintarContadores(datos.stats);
+          if (typeof opciones.tras === 'function') opciones.tras();
+          return true;
+        });
+      });
+    }
+
+    return crearSondeo(refrescar, opciones);
+  };
+
   /* ═══════════════════════════════════════════════════════════
      BOTONES CON ESTADO DE CARGA
      Al enviar un formulario el botón se bloquea y muestra spinner,
@@ -768,7 +966,13 @@
     if (!(form instanceof HTMLFormElement)) return;
     if (form.hasAttribute('data-sin-loading')) return;
     var btn = form.querySelector('button[type="submit"], input[type="submit"]');
-    if (btn) setTimeout(function () { cargando(btn, true); }, 0);
+    /* El spinner se aplaza un tick para no pelear con el repintado, y ese
+       aplazamiento es tambien el momento en que ya corrieron todos los
+       onsubmit: si la validacion de la pantalla cancelo el envio, el boton no
+       debe quedarse girando sobre un formulario que nunca se mando. */
+    if (btn) setTimeout(function () {
+      if (!e.defaultPrevented) cargando(btn, true);
+    }, 0);
   }, true);
 
   /* ═══════════════════════════════════════════════════════════
@@ -894,10 +1098,38 @@
   /* ═══════════════════════════════════════════════════════════
      INICIO
      ═══════════════════════════════════════════════════════════ */
+  function prepararContadores() {
+    document.querySelectorAll('textarea[maxlength][data-contador], input[maxlength][data-contador]')
+      .forEach(function (campo) {
+        if (campo.dataset.contadorListo === '1') return;
+        var salida = document.getElementById(campo.dataset.contador);
+        if (!salida) return;
+        campo.dataset.contadorListo = '1';
+        var tope = parseInt(campo.getAttribute('maxlength'), 10);
+        function pintar() {
+          salida.textContent = campo.value.length + '/' + tope;
+          salida.classList.toggle('al-limite', campo.value.length >= tope * 0.9);
+        }
+        campo.addEventListener('input', pintar);
+        pintar();
+      });
+  }
+
+  window.avisoValidacion = function (idAlerta, texto) {
+    var alerta = document.getElementById(idAlerta);
+    if (!alerta) return;
+    alerta.innerHTML = '<div class="val-alert-title">' +
+      '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg>' +
+      '<span></span></div>';
+    alerta.querySelector('.val-alert-title span').textContent = texto;
+    alerta.classList.add('show');
+  };
+
   function init() {
     prepararTodosLosCsel();
     prepararOrdenamiento();
     prepararTabs();
+    prepararContadores();
     mensajesAToast();
 
     vigilarTodos();

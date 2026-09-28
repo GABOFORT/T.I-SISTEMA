@@ -10,36 +10,70 @@ For the full list of settings and their values, see
 https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
+import os
 from pathlib import Path
+
+from django.utils.csp import CSP
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 
+def _cargar_env(ruta):
+    """Lee el .env de la raiz y lo pasa al entorno del proceso. Se hace a mano
+    para no sumar una dependencia solo por esto. Lo que ya venga definido en el
+    entorno del sistema gana: asi el servidor de produccion no depende del .env."""
+    if not ruta.exists():
+        return
+    for linea in ruta.read_text(encoding='utf-8').splitlines():
+        linea = linea.strip()
+        if not linea or linea.startswith('#') or '=' not in linea:
+            continue
+        clave, valor = linea.split('=', 1)
+        os.environ.setdefault(clave.strip(), valor.strip())
+
+
+_cargar_env(BASE_DIR / '.env')
+
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.0/howto/deployment/checklist/
 
-# SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = 'django-insecure-y&=%$83_eq569=ah7#!6xrx0b&r(t1#voihjg6l(r-b&*jx_so'
+# Los secretos viven en el .env de cada maquina, nunca en el codigo.
+# Se usa os.environ[...] a proposito: si falta el valor el sistema no arranca,
+# en vez de arrancar con una llave por omision que cualquiera conoceria.
+SECRET_KEY = os.environ['DJANGO_SECRET_KEY']
 
-# SECURITY WARNING: don't run with debug turned on in production!
-DEBUG = True
+# Apagado por omision. Con DEBUG=0 el servidor de desarrollo deja de servir los
+# archivos estaticos; SERVIR_ESTATICOS=1 los repone sin encender DEBUG.
+DEBUG = os.environ.get('DJANGO_DEBUG', '0') == '1'
 
-ALLOWED_HOSTS = ['192.168.90.125', '192.168.100.37', 'localhost', '127.0.0.1']
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get(
+    'DJANGO_ALLOWED_HOSTS', 'localhost,127.0.0.1').split(',') if h.strip()]
+
+# Interruptor del despliegue real: enciende HTTPS obligatorio, HSTS y cookies
+# Secure. Va aparte de DEBUG porque en pruebas se corre con DEBUG apagado pero
+# todavia sin TLS, y activarlas ahi dejaria el sistema sin login.
+EN_PRODUCCION = os.environ.get('EN_PRODUCCION', '0') == '1'
+
+# Recarga automatica del navegador: herramienta de desarrollo. Fuera de local
+# no debe cargarse ni exponer su ruta /__reload__/.
+USAR_BROWSER_RELOAD = DEBUG and not EN_PRODUCCION
 
 
 # Application definition
 
 INSTALLED_APPS = [
-    'django.contrib.admin',
     'django.contrib.auth',
     'django.contrib.contenttypes',
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
-    'django_browser_reload',
     'backend',
 ]
+
+if USAR_BROWSER_RELOAD:
+    INSTALLED_APPS.insert(-1, 'django_browser_reload')
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
@@ -49,8 +83,11 @@ MIDDLEWARE = [
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
-    'django_browser_reload.middleware.BrowserReloadMiddleware',
+    'django.middleware.csp.ContentSecurityPolicyMiddleware',
 ]
+
+if USAR_BROWSER_RELOAD:
+    MIDDLEWARE.append('django_browser_reload.middleware.BrowserReloadMiddleware')
 
 ROOT_URLCONF = 'config.urls'
 
@@ -79,15 +116,67 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.postgresql',
-        'NAME': 'Sistema-Ticket',
-        'USER': 'postgres',
-        'PASSWORD': 'Sistemas-Ticket-2026',
-        'HOST': 'localhost',
-        'PORT': '5432',
+        'NAME': os.environ.get('DB_NAME', 'Sistema-Ticket'),
+        'USER': os.environ.get('DB_USER', 'postgres'),
+        'PASSWORD': os.environ['DB_PASSWORD'],
+        'HOST': os.environ.get('DB_HOST', 'localhost'),
+        'PORT': os.environ.get('DB_PORT', '5432'),
     }
 }
 
 SESSION_ENGINE = 'django.contrib.sessions.backends.signed_cookies'
+
+# La sesion vive en la cookie firmada pero ya no es irrevocable: se compara
+# usuarios.session_token en cada peticion (ver _contexto_sesion en views.py).
+SESSION_COOKIE_AGE = 10 * 60 * 60
+SESSION_EXPIRE_AT_BROWSER_CLOSE = False
+SESSION_COOKIE_HTTPONLY = True
+SESSION_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_SAMESITE = 'Lax'
+CSRF_COOKIE_HTTPONLY = False
+
+# Cortan lo que no depende del transporte: se activan siempre, tambien en local.
+SECURE_CONTENT_TYPE_NOSNIFF = True
+SECURE_REFERRER_POLICY = 'same-origin'
+X_FRAME_OPTIONS = 'DENY'
+
+# Estas solo tienen sentido con TLS delante. Encenderlas en HTTP local dejaria
+# el sistema sin login, asi que dependen de una variable propia del servidor.
+if EN_PRODUCCION:
+    SESSION_COOKIE_SECURE = True
+    CSRF_COOKIE_SECURE = True
+    SECURE_SSL_REDIRECT = True
+    SECURE_HSTS_SECONDS = 31536000
+    SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+    SECURE_HSTS_PRELOAD = True
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+
+CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get(
+    'DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
+
+# Politica de contenido. Las plantillas usan 206 manejadores onclick y 19
+# bloques <style> en linea, asi que se permiten explicitamente; lo que si
+# se corta es traer scripts, marcos u objetos de otros dominios, que es por
+# donde entraria un recurso inyectado.
+SECURE_CSP = {
+    'default-src': [CSP.SELF],
+    'script-src': [CSP.SELF, CSP.UNSAFE_INLINE],
+    'style-src': [CSP.SELF, CSP.UNSAFE_INLINE, 'https://fonts.googleapis.com'],
+    'font-src': [CSP.SELF, 'https://fonts.gstatic.com', 'data:'],
+    'img-src': [CSP.SELF, 'data:', 'blob:'],
+    'connect-src': [CSP.SELF],
+    'frame-src': [CSP.NONE],
+    'object-src': [CSP.NONE],
+    'base-uri': [CSP.SELF],
+    'form-action': [CSP.SELF],
+    'frame-ancestors': [CSP.NONE],
+}
+
+# Tope a lo que se sube. Cada foto se valida ademas en la vista por tipo,
+# firma binaria y peso.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 25 * 1024 * 1024
+FILE_UPLOAD_MAX_MEMORY_SIZE = 5 * 1024 * 1024
+DATA_UPLOAD_MAX_NUMBER_FIELDS = 2000
 
 
 # Password validation
@@ -129,3 +218,39 @@ STATICFILES_DIRS = [BASE_DIR / 'frontend' / 'static']
 
 LOGIN_URL = 'login'
 LOGIN_REDIRECT_URL = 'dashboard'
+
+
+# El usuario sigue viendo un mensaje entendible; el detalle tecnico, que antes
+# se perdia dentro de los except de la generacion de PDF, queda en el archivo.
+# Solo se registran excepciones y eventos de acceso con el id de usuario:
+# nunca contrasenas ni contenido de formularios.
+_DIR_LOGS = BASE_DIR / 'logs'
+_DIR_LOGS.mkdir(exist_ok=True)
+
+LOGGING = {
+    'version': 1,
+    'disable_existing_loggers': False,
+    'formatters': {
+        'detallado': {'format': '{asctime} {levelname} {name} {message}', 'style': '{'},
+    },
+    'handlers': {
+        'archivo': {
+            'level': 'INFO',
+            'class': 'logging.handlers.RotatingFileHandler',
+            'filename': _DIR_LOGS / 'sistema.log',
+            'maxBytes': 5 * 1024 * 1024,
+            'backupCount': 5,
+            'encoding': 'utf-8',
+            'formatter': 'detallado',
+        },
+        'consola': {
+            'level': 'WARNING',
+            'class': 'logging.StreamHandler',
+            'formatter': 'detallado',
+        },
+    },
+    'loggers': {
+        'django.request': {'handlers': ['archivo', 'consola'], 'level': 'ERROR', 'propagate': False},
+        'backend': {'handlers': ['archivo', 'consola'], 'level': 'INFO', 'propagate': False},
+    },
+}

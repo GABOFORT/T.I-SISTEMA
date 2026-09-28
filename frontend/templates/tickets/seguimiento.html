@@ -36,8 +36,6 @@
   </div>
 </div>
 
-{# Los contadores se calculan sobre las filas realmente renderizadas:
-   no hay datos inventados ni consultas nuevas al servidor. #}
 <div class="tk-stats" id="segKpis">
   <div class="tk-stat">
     <div class="tk-stat-icon ic-cyan"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-clipboard"/></svg></div>
@@ -80,6 +78,17 @@
             <option value="OBRA MECANICA">OBRA MECANICA</option>
             <option value="CONTABILIDAD">CONTABILIDAD</option>
           </select>
+          <form method="get" class="tk-rango" id="formRango">
+            <label class="sr-only" for="fDesde">Desde</label>
+            <input type="date" id="fDesde" name="desde" value="{{ filtro_desde }}" class="tk-select">
+            <span class="tk-rango-sep">a</span>
+            <label class="sr-only" for="fHasta">Hasta</label>
+            <input type="date" id="fHasta" name="hasta" value="{{ filtro_hasta }}" class="tk-select">
+            <button type="submit" class="btn-secondary btn-mini">Ver rango</button>
+            {% if filtro_topado %}
+            <span class="sbadge sb-pendiente" title="Se alcanzó el máximo de filas; acota el rango">Vista recortada</span>
+            {% endif %}
+          </form>
           <select class="tk-select" id="filterEstatus">
             <option value="">Todos los estatus</option>
             <option value="PEN">Pendiente</option>
@@ -195,7 +204,6 @@
           </div>
         </div>
 
-        {# Servicios y firma comparten fila cuando hay ancho #}
         <div class="m-par">
         <div class="m-section">
           <div class="m-section-title">Servicios Adicionales Realizados</div>
@@ -285,8 +293,6 @@
       </div>
       <div class="m-section">
         <div class="m-section-title">Diagnóstico y Solución de T.I</div>
-        {# Los tres textos van lado a lado cuando hay ancho: en una sola
-           columna obligaban a desplazar todo el modal para llegar a firmar. #}
         <div class="m-grid">
           <div class="m-field">
             <label>Diagnóstico</label>
@@ -347,6 +353,141 @@
   </div>
 </div>
 {% endif %}
+
+{% if niveles.eliminar %}
+<div class="modal-overlay" id="modalCancelar">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2>
+        <span class="mh-icono"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg></span>
+        Cancelar ticket
+        <span class="folio" id="canTicketId"></span>
+      </h2>
+      <button type="button" class="modal-close" onclick="cerrarModalCancelar()" aria-label="Cerrar">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+    <form method="POST" id="formCancelar">
+      {% csrf_token %}
+      <input type="hidden" name="origen" value="seguimiento">
+      <div class="modal-body">
+        <div class="aviso aviso-peligro">
+          <svg class="icon icon-sm ap-icono" aria-hidden="true"><use href="#ic-alert"/></svg>
+          <div>
+            <b>Esta acción no se puede revertir</b>
+            <p>El ticket dejará de atenderse y <strong>quien lo levantó recibirá el motivo</strong> que escribas aquí.</p>
+          </div>
+        </div>
+        <div class="val-alert" id="valAlertCancelar"></div>
+        <div class="m-field">
+          <label for="canMotivo">Motivo de la cancelación <span class="req">*</span></label>
+          <textarea id="canMotivo" name="motivo" rows="4" maxlength="300" aria-required="true"
+                    data-contador="canConteo"
+                    placeholder="Ej. El equipo se reemplazó y el reporte ya no aplica."></textarea>
+          <div class="campo-pie">
+            <span>Sé concreto: es lo que verá la persona que lo reportó.</span>
+            <span class="contador" id="canConteo">0/300</span>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" onclick="cerrarModalCancelar()">Volver</button>
+        <button type="submit" class="btn-danger" id="btnCancelarTicket">Sí, cancelar ticket</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if rol_id == 'ti1' and niveles.modificar %}
+<div class="modal-overlay" id="modalReabrir">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2>Reabrir ticket</h2>
+      <button type="button" class="modal-close" onclick="cerrarModalReabrir()" aria-label="Cerrar">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+    <form method="POST" id="formReabrir">
+      {% csrf_token %}
+      <div class="modal-body">
+        <p class="firma-nota">
+          Vas a reabrir el ticket <strong id="reaTicketId"></strong>. Se registra una
+          <strong>atención nueva</strong>; el diagnóstico y las firmas de la atención
+          anterior se conservan como historial.
+        </p>
+        <div class="m-field">
+          <label for="reaMotivo">Motivo de la reapertura <span class="req">*</span></label>
+          <textarea id="reaMotivo" name="motivo" rows="3" maxlength="300" required
+                    placeholder="Por ejemplo: la falla volvió a presentarse"></textarea>
+        </div>
+        <div class="val-alert" id="valAlertReabrir"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" onclick="cerrarModalReabrir()">Volver</button>
+        <button type="submit" class="btn-save" id="btnReabrirTicket">Reabrir</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="modal-overlay" id="modalReasignar">
+  <div class="modal modal-sm">
+    <div class="modal-header">
+      <h2>
+        <span class="mh-icono"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-refresh"/></svg></span>
+        Reasignar atención
+        <span class="folio" id="reaTicketId2"></span>
+      </h2>
+      <button type="button" class="modal-close" onclick="cerrarModalReasignar()" aria-label="Cerrar">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg>
+      </button>
+    </div>
+    <form method="POST" id="formReasignar">
+      {% csrf_token %}
+      <div class="modal-body">
+        <div class="val-alert" id="valAlertReasignar"></div>
+        <div class="traspaso">
+          <div class="traspaso-paso">
+            <span class="traspaso-rol">Atiende ahora</span>
+            <div class="traspaso-quien">
+              <span class="u-avatar" id="reaActualIni" aria-hidden="true"></span>
+              <b id="reaActualNombre"></b>
+            </div>
+          </div>
+          <span class="traspaso-flecha" aria-hidden="true">
+            <svg class="icon icon-sm"><use href="#ic-chevron-right"/></svg>
+          </span>
+          <div class="traspaso-paso traspaso-destino">
+            <span class="traspaso-rol" id="lblReasignar">Pasa a atender <span class="req">*</span></span>
+            <div class="csel" id="cselReasignar">
+              <div class="csel-trigger" onclick="toggleCsel('cselReasignar')" aria-labelledby="lblReasignar">
+                <span class="csel-val csel-placeholder">— Selecciona un técnico —</span>
+                <span class="csel-arrow"></span>
+              </div>
+              <div class="csel-dropdown">
+                <div class="csel-option placeholder-opt" data-value="">— Selecciona un técnico —</div>
+                {% for tec in tecnicos %}
+                <div class="csel-option" data-value="{{ tec.id_usuario }}">{{ tec.nombre_completo }}</div>
+                {% endfor %}
+              </div>
+              <input type="hidden" name="fk_usuario_ti" id="fReasignarTi">
+            </div>
+          </div>
+        </div>
+        <div class="aviso aviso-info">
+          <svg class="icon icon-sm ap-icono" aria-hidden="true"><use href="#ic-info"/></svg>
+          <p>Solo puede reasignarse mientras la atención <strong>no esté firmada</strong>. Ambos técnicos reciben una notificación del cambio.</p>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn-cancel" onclick="cerrarModalReasignar()">Volver</button>
+        <button type="submit" class="btn-save" id="btnReasignarTicket">Reasignar</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}
 
 {% block extra_js %}
@@ -398,56 +539,15 @@
   searchInput.addEventListener('input', filtrarTabla);
   filterArea.addEventListener('change', filtrarTabla);
   filterEstatus.addEventListener('change', filtrarTabla);
-  let _htmlSeg = null;
-  async function actualizarSeguimiento(){
-    const res = await fetch("{% url 'tickets_seguimiento_actualizacion' %}");
-    if(res.status === 403){ if(Number("{{ niveles.consultar|default:0 }}") === 1) location.reload(); return false; }
-    if(res.ok && Number("{{ niveles.consultar|default:0 }}") === 0){ location.reload(); return false; }
-    if(!res.ok) return false;
-    const data = await res.json();
-    if(data.tbody_html === _htmlSeg) return false;
-    _htmlSeg = data.tbody_html;
-    document.getElementById('ticketsTbody').innerHTML = data.tbody_html;
-    filtrarTabla();
-    return true;
-  }
-  crearSondeo(actualizarSeguimiento);
+  autoActualizar({
+    url: "{% url 'tickets_seguimiento_actualizacion' %}",
+    destino: '#ticketsTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+    tras: filtrarTabla,
+  });
 
-  const canvasFirma = document.getElementById('canvasFirmaTi');
-  const ctxFirma = canvasFirma.getContext('2d');
-  let firmaStrokes = [];
-  let dibujando = false;
-  function ajustarCanvasFirma(){
-    const rect = canvasFirma.getBoundingClientRect();
-    canvasFirma.width = rect.width;
-    canvasFirma.height = rect.height;
-    ctxFirma.lineWidth = 2;
-    ctxFirma.lineCap = 'round';
-    ctxFirma.strokeStyle = '#111';
-  }
-  canvasFirma.addEventListener('pointerdown', e=>{
-    dibujando = true;
-    const rect = canvasFirma.getBoundingClientRect();
-    const x = e.clientX - rect.left, y = e.clientY - rect.top;
-    firmaStrokes.push([{x,y}]);
-    ctxFirma.beginPath();
-    ctxFirma.moveTo(x,y);
-    document.getElementById('firmaWrap').classList.add('firmado');
-  });
-  canvasFirma.addEventListener('pointermove', e=>{
-    if(!dibujando) return;
-    const rect = canvasFirma.getBoundingClientRect();
-    const x = e.clientX - rect.left, y = e.clientY - rect.top;
-    firmaStrokes[firmaStrokes.length-1].push({x,y});
-    ctxFirma.lineTo(x,y);
-    ctxFirma.stroke();
-  });
-  window.addEventListener('pointerup', ()=>{ dibujando = false; });
-  function limpiarFirma(){
-    firmaStrokes = [];
-    ctxFirma.clearRect(0,0,canvasFirma.width,canvasFirma.height);
-    document.getElementById('firmaWrap').classList.remove('firmado');
-  }
+  const firmaStrokes = crearFirma('canvasFirmaTi', 'firmaWrap');
+  function limpiarFirma(){ firmaStrokes.limpiar(); }
 
   ['cselTipoTicket','cselLugarActividad'].forEach(initCsel);
 
@@ -521,9 +621,10 @@
         document.getElementById('chkMantenimiento').checked = !!d.es_mantenimiento;
         document.getElementById('chkRespaldo').checked      = !!d.es_respaldo;
         document.getElementById('chkCambioPieza').checked   = !!d.es_cambio_pieza;
+      }).catch(()=>{
+        mostrarToast('No se pudo cargar la información del ticket. Revisa tu conexión e inténtalo de nuevo.', 'err');
       });
     document.getElementById('modalOverlay').classList.add('open');
-    setTimeout(ajustarCanvasFirma, 50);
   }
   function cerrarModal(){
     document.getElementById('modalOverlay').classList.remove('open');
@@ -588,42 +689,110 @@
     }
   }
 
-  if (ROL_ID !== 'ti1') {
-  const canvasFirmaU = document.getElementById('canvasFirmaUsuario');
-  const ctxFirmaU = canvasFirmaU.getContext('2d');
-  let firmaStrokesU = [];
-  let dibujandoU = false;
-  function ajustarCanvasFirmaU(){
-    const rect = canvasFirmaU.getBoundingClientRect();
-    canvasFirmaU.width = rect.width;
-    canvasFirmaU.height = rect.height;
-    ctxFirmaU.lineWidth = 2;
-    ctxFirmaU.lineCap = 'round';
-    ctxFirmaU.strokeStyle = '#111';
+  function abrirModalAccion(idModal, idForm, ruta, boton, campoTitulo) {
+    const modal = document.getElementById(idModal);
+    if (!modal) return;
+    const id = boton.dataset.id;
+    document.getElementById(idForm).action = ruta.replace('__ID__', id);
+    if (campoTitulo) document.getElementById(campoTitulo).textContent = '#' + id;
+    modal.querySelectorAll('.val-alert').forEach(function (a) { a.classList.remove('show'); });
+    modal.classList.add('open');
   }
-  canvasFirmaU.addEventListener('pointerdown', e=>{
-    dibujandoU = true;
-    const rect = canvasFirmaU.getBoundingClientRect();
-    const x = e.clientX - rect.left, y = e.clientY - rect.top;
-    firmaStrokesU.push([{x,y}]);
-    ctxFirmaU.beginPath();
-    ctxFirmaU.moveTo(x,y);
-    document.getElementById('firmaWrapUsuario').classList.add('firmado');
+
+  function abrirModalCancelar(boton) {
+    const modal = document.getElementById('modalCancelar');
+    if (!modal) return;
+    const motivo = document.getElementById('canMotivo');
+    motivo.value = '';
+    motivo.classList.remove('error');
+    motivo.dispatchEvent(new Event('input'));
+    btnCargando(document.getElementById('btnCancelarTicket'), false);
+    abrirModalAccion('modalCancelar', 'formCancelar',
+                     '/tickets/cancelar/__ID__/', boton, 'canTicketId');
+  }
+  function cerrarModalCancelar() {
+    document.getElementById('modalCancelar').classList.remove('open');
+  }
+
+  function abrirModalReabrir(boton) {
+    const modal = document.getElementById('modalReabrir');
+    if (!modal) return;
+    document.getElementById('reaMotivo').value = '';
+    abrirModalAccion('modalReabrir', 'formReabrir',
+                     '/tickets/reabrir/__ID__/', boton, 'reaTicketId');
+  }
+  function cerrarModalReabrir() {
+    document.getElementById('modalReabrir').classList.remove('open');
+  }
+
+  function abrirModalReasignar(boton) {
+    const modal = document.getElementById('modalReasignar');
+    if (!modal) return;
+    resetCsel('cselReasignar', '— Selecciona un técnico —');
+    btnCargando(document.getElementById('btnReasignarTicket'), false);
+    const actual = boton.dataset.ti || '';
+    let nombre = '';
+    modal.querySelectorAll('#cselReasignar .csel-option:not(.placeholder-opt)').forEach(function (opt) {
+      const esActual = opt.dataset.value === actual;
+      opt.hidden = esActual;
+      if (esActual) nombre = opt.textContent.trim();
+    });
+    const quien = document.getElementById('reaActualNombre');
+    quien.textContent = nombre || 'Sin técnico asignado';
+    quien.classList.toggle('sin-tecnico', !nombre);
+    document.getElementById('reaActualIni').textContent = nombre ? nombre.charAt(0) : '?';
+    abrirModalAccion('modalReasignar', 'formReasignar',
+                     '/tickets/reasignar/__ID__/', boton, 'reaTicketId2');
+  }
+  function cerrarModalReasignar() {
+    document.getElementById('modalReasignar').classList.remove('open');
+  }
+
+  function avisar(idAlerta, texto) {
+    avisoValidacion(idAlerta, texto);
+  }
+
+  ['formCancelar', 'formReabrir'].forEach(function (idForm) {
+    const form = document.getElementById(idForm);
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      const campo = form.querySelector('textarea[name=motivo]');
+      campo.classList.remove('error');
+      if (!campo.value.trim()) {
+        e.preventDefault();
+        campo.classList.add('error');
+        avisar(idForm === 'formCancelar' ? 'valAlertCancelar' : 'valAlertReabrir',
+               idForm === 'formCancelar'
+                 ? 'Escribe el motivo de la cancelación para continuar.'
+                 : 'Escribe el motivo para continuar.');
+        campo.focus();
+        return;
+      }
+      btnCargando(form.querySelector('[type=submit]'), true);
+    });
   });
-  canvasFirmaU.addEventListener('pointermove', e=>{
-    if(!dibujandoU) return;
-    const rect = canvasFirmaU.getBoundingClientRect();
-    const x = e.clientX - rect.left, y = e.clientY - rect.top;
-    firmaStrokesU[firmaStrokesU.length-1].push({x,y});
-    ctxFirmaU.lineTo(x,y);
-    ctxFirmaU.stroke();
-  });
-  window.addEventListener('pointerup', ()=>{ dibujandoU = false; });
-  window.limpiarFirmaUsuario = function(){
-    firmaStrokesU = [];
-    ctxFirmaU.clearRect(0,0,canvasFirmaU.width,canvasFirmaU.height);
-    document.getElementById('firmaWrapUsuario').classList.remove('firmado');
-  };
+
+  (function () {
+    const form = document.getElementById('formReasignar');
+    if (!form) return;
+    form.addEventListener('submit', function (e) {
+      const csel = document.getElementById('cselReasignar');
+      csel.classList.remove('error');
+      if (!document.getElementById('fReasignarTi').value) {
+        e.preventDefault();
+        csel.classList.add('error');
+        avisar('valAlertReasignar', 'Selecciona al técnico que se hará cargo.');
+        csel.querySelector('.csel-trigger').focus();
+        return;
+      }
+      btnCargando(document.getElementById('btnReasignarTicket'), true);
+    });
+    initCsel('cselReasignar');
+  })();
+
+  if (ROL_ID !== 'ti1') {
+  const firmaStrokesU = crearFirma('canvasFirmaUsuario', 'firmaWrapUsuario');
+  window.limpiarFirmaUsuario = function(){ firmaStrokesU.limpiar(); };
 
   let firmaTicketId = null;
   window.abrirModalFirmaUsuario = function(btn){
@@ -659,9 +828,10 @@
             img.onclick = ()=>abrirLb(img.src);
           }
         });
+      }).catch(()=>{
+        mostrarToast('No se pudo cargar la información del ticket. Revisa tu conexión e inténtalo de nuevo.', 'err');
       });
     document.getElementById('modalOverlayFirma').classList.add('open');
-    setTimeout(ajustarCanvasFirmaU, 50);
   }
   window.cerrarModalFirma = function(){
     document.getElementById('modalOverlayFirma').classList.remove('open');

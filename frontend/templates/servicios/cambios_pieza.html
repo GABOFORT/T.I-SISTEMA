@@ -32,29 +32,8 @@
   <div class="tbl-scroll">
     <table>
           <thead><tr><th>Equipo</th><th>Origen</th><th>Técnico</th><th class="tc">Estatus</th><th>Fecha</th><th class="tc">Acciones</th></tr></thead>
-          <tbody>
-            {% for r in registros %}
-            <tr>
-              <td class="cell-head" data-l="Equipo">{{ r.equipo|default:"—" }}</td>
-              <td class="cell-title" data-l="Origen">{% if r.fk_ticket %}<span class="origen-badge">Ticket #{{ r.fk_ticket }}</span>{% else %}<span class="origen-badge">Independiente</span>{% endif %}</td>
-              <td data-l="Técnico">{{ r.tecnico|default:"—" }}</td>
-              <td class="tc cell-status" data-l="Estatus">
-                {% if r.estatus == 'ABIERTO' %}<span class="sbadge sb-abierto">Pendiente de refacción</span>
-                {% elif r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
-                {% elif r.estatus == 'PTI' %}<span class="sbadge sb-proceso">Falta firma usuario</span>
-                {% else %}<span class="sbadge sb-proceso">En proceso</span>{% endif %}
-              </td>
-              <td class="txt-muted" data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
-              <td class="tc cell-actions" data-l="Acciones">
-                {% if r.estatus == 'ABIERTO' %}<button type="button" class="btn-atender" onclick="abrirCompletar('{{ r.id }}')">Completar</button>
-                {% elif r.estatus == 'PTI' %}<button type="button" class="btn-atender" onclick="abrirConsultarCambio('{{ r.id }}')">Consultar</button>
-                {% elif r.estatus == 'FIN' %}<a href="{% url 'reporte_cambio_pieza' r.id %}" target="_blank" class="btn-atender">Ver</a>
-                {% else %}<span class="txt-muted">—</span>{% endif %}
-              </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-cpu"/></svg></div><div class="empty-txt">No hay cambios de pieza registrados todavía.</div></div></td></tr>
-            {% endfor %}
+          <tbody id="cambiosPiezaTbody">
+            {% include "servicios/_filas_cambios_pieza.html" %}
           </tbody>
         </table>
   </div>
@@ -97,14 +76,14 @@
           <div class="m-section-title">Accesorios dañados (se retiran)</div>
           <div class="piezas-head" aria-hidden="true"><span>Cant.</span><span>Descripción</span><span>Marca</span><span>Modelo</span><span>N° de Serie</span><span></span></div>
           <div id="listaDanadasN" class="piezas"></div>
-          <button type="button" class="btn-mini-add" onclick="agregarFilaPiezaN('listaDanadasN')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
+          <button type="button" class="btn-mini-add" onclick="agregarFilaPieza('listaDanadasN')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
         </div>
 
         <div class="m-section">
           <div class="m-section-title">Accesorios nuevos (se instalan)</div>
           <div class="piezas-head" aria-hidden="true"><span>Cant.</span><span>Descripción</span><span>Marca</span><span>Modelo</span><span>N° de Serie</span><span></span></div>
           <div id="listaNuevasN" class="piezas"></div>
-          <button type="button" class="btn-mini-add" onclick="agregarFilaPiezaN('listaNuevasN')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
+          <button type="button" class="btn-mini-add" onclick="agregarFilaPieza('listaNuevasN')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
         </div>
 
         <input type="hidden" name="piezas_danadas_json" id="danadasJsonN">
@@ -141,14 +120,14 @@
           <div class="m-section-title">Accesorios dañados (se retiran)</div>
           <div class="piezas-head" aria-hidden="true"><span>Cant.</span><span>Descripción</span><span>Marca</span><span>Modelo</span><span>N° de Serie</span><span></span></div>
           <div id="refListaDanadas" class="piezas"></div>
-          <button type="button" class="btn-mini-add" onclick="agregarFilaPiezaRef('refListaDanadas')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
+          <button type="button" class="btn-mini-add" onclick="agregarFilaPieza('refListaDanadas')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
         </div>
 
         <div class="m-section">
           <div class="m-section-title">Piezas nuevas instaladas</div>
           <div class="piezas-head" aria-hidden="true"><span>Cant.</span><span>Descripción</span><span>Marca</span><span>Modelo</span><span>N° de Serie</span><span></span></div>
           <div id="refListaNuevas" class="piezas"></div>
-          <button type="button" class="btn-mini-add" onclick="agregarFilaPiezaRef('refListaNuevas')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
+          <button type="button" class="btn-mini-add" onclick="agregarFilaPieza('refListaNuevas')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Agregar pieza</button>
         </div>
 
         <div class="m-section">
@@ -176,74 +155,67 @@
 {% block extra_js %}
 <script>
 
-  // ----- csel (equipo) del modal "Nuevo Cambio de Pieza" -----
-  document.getElementById('cselEquipoN').querySelectorAll('.csel-option').forEach(opt=>{
-    opt.addEventListener('click', ()=>{
-      const csel = document.getElementById('cselEquipoN');
-      csel.querySelector('.csel-val').textContent = opt.textContent;
-      csel.querySelector('.csel-val').classList.toggle('csel-placeholder', !opt.dataset.value);
-      document.getElementById('fEquipoN').value = opt.dataset.value;
-      document.getElementById('fNombreEquipoN').value = opt.dataset.nombre || '';
-      csel.querySelectorAll('.csel-option').forEach(o=>o.classList.remove('selected'));
-      opt.classList.add('selected');
-      csel.classList.remove('open');
-    });
-  });
+  initCsel('cselEquipoN');
 
-  // ----- piezas dinámicas + firma del modal "Nuevo Cambio de Pieza" -----
-  function agregarFilaPiezaN(contenedorId){
-    const cont = document.getElementById(contenedorId);
+  const CAMPOS_PIEZA = [
+    ['.p-descripcion', 'Descripción'],
+    ['.p-marca',       'Marca'],
+    ['.p-modelo',      'Modelo'],
+    ['.p-serie',       'N° de Serie'],
+  ];
+
+  function agregarFilaPieza(contenedorId, valores){
+    valores = valores || {};
     const fila = document.createElement('div');
     fila.className = 'fila-pieza';
     fila.innerHTML = `
-      <input type="number" min="1" placeholder="Cant." class="p-cantidad" aria-label="Cantidad" value="1">
-      <input type="text" placeholder="Descripción" class="p-descripcion" aria-label="Descripción">
-      <input type="text" placeholder="Marca" class="p-marca" aria-label="Marca">
-      <input type="text" placeholder="Modelo" class="p-modelo" aria-label="Modelo">
-      <input type="text" placeholder="N° de Serie" class="p-serie" aria-label="Número de serie">
+      <input type="number" min="1" placeholder="Cant." class="p-cantidad" aria-label="Cantidad" value="${esc(valores.cantidad || 1)}">
+      <input type="text" placeholder="Descripción" class="p-descripcion" aria-label="Descripción" value="${esc(valores.descripcion)}">
+      <input type="text" placeholder="Marca" class="p-marca" aria-label="Marca" value="${esc(valores.marca)}">
+      <input type="text" placeholder="Modelo" class="p-modelo" aria-label="Modelo" value="${esc(valores.modelo)}">
+      <input type="text" placeholder="N° de Serie" class="p-serie" aria-label="Número de serie" value="${esc(valores.numero_serie)}">
       <button type="button" class="btn-quitar-pieza" onclick="this.closest('.fila-pieza').remove()" aria-label="Quitar pieza" title="Quitar pieza"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>`;
-    cont.appendChild(fila);
+    document.getElementById(contenedorId).appendChild(fila);
   }
-  function leerPiezasN(contenedorId){
-    return Array.from(document.querySelectorAll(`#${contenedorId} .fila-pieza`)).map(fila => ({
-      cantidad: parseInt(fila.querySelector('.p-cantidad').value,10) || 1,
-      descripcion: fila.querySelector('.p-descripcion').value.trim(),
-      marca: fila.querySelector('.p-marca').value.trim(),
-      modelo: fila.querySelector('.p-modelo').value.trim(),
-      numero_serie: fila.querySelector('.p-serie').value.trim(),
-    })).filter(p=>p.descripcion);
+
+  function filaSinUsar(fila){
+    return CAMPOS_PIEZA.every(([selector])=>!fila.querySelector(selector).value.trim());
   }
-  let trazosN = [], dibujandoN = false;
-  function iniciarCanvasN(){
-    const canvas = document.getElementById('canvasFirmaN');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width; canvas.height = rect.height;
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-    canvas.onpointerdown = e=>{
-      dibujandoN = true;
-      const r = canvas.getBoundingClientRect();
-      trazosN.push([{x:e.clientX-r.left, y:e.clientY-r.top}]);
-      ctx.beginPath(); ctx.moveTo(e.clientX-r.left, e.clientY-r.top);
-      document.getElementById('firmaWrapN').classList.add('firmado');
-    };
-    canvas.onpointermove = e=>{
-      if(!dibujandoN) return;
-      const r = canvas.getBoundingClientRect();
-      const x=e.clientX-r.left, y=e.clientY-r.top;
-      trazosN[trazosN.length-1].push({x,y}); ctx.lineTo(x,y); ctx.stroke();
-    };
-    if (!canvas.dataset.evtSuelta) {
-      canvas.dataset.evtSuelta = '1';
-      window.addEventListener('pointerup', ()=>{ dibujandoN=false; });
-    }
+
+  /* Una fila recien agregada y nunca escrita no estorba: se ignora. En cambio
+     una fila a medio llenar se marca campo por campo, porque el reporte que
+     firma el usuario no puede salir con una pieza sin identificar. */
+  function revisarPiezas(contenedorId, titulo, faltan){
+    const completas = [];
+    let usadas = 0;
+    document.querySelectorAll(`#${contenedorId} .fila-pieza`).forEach((fila, indice)=>{
+      if(filaSinUsar(fila)) return;
+      usadas++;
+      let completa = true;
+      CAMPOS_PIEZA.forEach(([selector, etiqueta])=>{
+        const campo = fila.querySelector(selector);
+        if(campo.value.trim()) return;
+        marcarError(campo, `${titulo} — pieza ${indice + 1}: falta ${etiqueta}`, faltan);
+        completa = false;
+      });
+      const campoCantidad = fila.querySelector('.p-cantidad');
+      const cantidad = parseInt(campoCantidad.value, 10);
+      if(!(cantidad > 0)){
+        marcarError(campoCantidad, `${titulo} — pieza ${indice + 1}: falta Cant.`, faltan);
+        completa = false;
+      }
+      if(completa) completas.push({
+        cantidad,
+        descripcion: fila.querySelector('.p-descripcion').value.trim(),
+        marca: fila.querySelector('.p-marca').value.trim(),
+        modelo: fila.querySelector('.p-modelo').value.trim(),
+        numero_serie: fila.querySelector('.p-serie').value.trim(),
+      });
+    });
+    return { completas, usadas };
   }
-  window.limpiarFirmaN = function(){
-    trazosN = [];
-    const canvas = document.getElementById('canvasFirmaN');
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('firmaWrapN').classList.remove('firmado');
-  };
+  const trazosN = crearFirma('canvasFirmaN', 'firmaWrapN');
+  window.limpiarFirmaN = function(){ trazosN.limpiar(); };
 
   function abrirNuevo(){
     limpiarFirmaN();
@@ -251,84 +223,57 @@
     document.getElementById('listaDanadasN').innerHTML = '';
     document.getElementById('listaNuevasN').innerHTML = '';
     document.getElementById('fFechaN').value = new Date().toISOString().slice(0,10);
-    document.getElementById('valAlertN').classList.remove('show');
-    agregarFilaPiezaN('listaDanadasN');
-    agregarFilaPiezaN('listaNuevasN');
+    limpiarValidacion('formNuevoCP');
+    agregarFilaPieza('listaDanadasN');
+    agregarFilaPieza('listaNuevasN');
     document.getElementById('modalNuevo').classList.add('open');
-    setTimeout(iniciarCanvasN, 60);
   }
   function cerrarNuevo(){ document.getElementById('modalNuevo').classList.remove('open'); }
 
   // envío real de formulario (navegación completa): el mensaje de éxito/error
   // de Django se ve en la página siguiente sin que un fetch+reload se lo coma.
   function prepararEnvioN(form){
-    const alertBox = document.getElementById('valAlertN');
-    const danadas = leerPiezasN('listaDanadasN');
-    const nuevas = leerPiezasN('listaNuevasN');
-    const fecha = document.getElementById('fFechaN').value;
-    if(!fecha || trazosN.length === 0 || (danadas.length === 0 && nuevas.length === 0)){
-      alertBox.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> La fecha, tu firma y al menos una pieza son obligatorias.';
-      alertBox.classList.add('show');
+    limpiarValidacion(form);
+    const faltan = [];
+    if(!document.getElementById('fEquipoN').value) marcarCselError('cselEquipoN','Equipo',faltan);
+    if(!document.getElementById('fFechaN').value) marcarError('fFechaN','Fecha del cambio',faltan);
+    const danadas = revisarPiezas('listaDanadasN','Accesorios dañados',faltan);
+    const nuevas  = revisarPiezas('listaNuevasN','Accesorios nuevos',faltan);
+    if(!danadas.usadas && !nuevas.usadas) faltan.push('Al menos una pieza, dañada o nueva');
+    if(trazosN.length === 0) marcarError('firmaWrapN','Tu firma',faltan);
+    if(faltan.length){
+      mostrarFaltantes('valAlertN', faltan);
       return false;
     }
-    document.getElementById('danadasJsonN').value = JSON.stringify(danadas);
-    document.getElementById('nuevasJsonN').value = JSON.stringify(nuevas);
+    document.getElementById('danadasJsonN').value = JSON.stringify(danadas.completas);
+    document.getElementById('nuevasJsonN').value = JSON.stringify(nuevas.completas);
     document.getElementById('firmaJsonN').value = JSON.stringify(trazosN);
     return true;
   }
 
-  let refIdCambio = null, trazosRef = [], dibujandoRef = false;
-
-  function agregarFilaPiezaRef(contenedorId, valores){
-    valores = valores || {};
-    const cont = document.getElementById(contenedorId);
-    const fila = document.createElement('div');
-    fila.className = 'fila-pieza';
-    fila.innerHTML = `
-      <input type="number" min="1" placeholder="Cant." class="p-cantidad" aria-label="Cantidad" value="${valores.cantidad || 1}">
-      <input type="text" placeholder="Descripción" class="p-descripcion" aria-label="Descripción" value="${valores.descripcion || ''}">
-      <input type="text" placeholder="Marca" class="p-marca" aria-label="Marca" value="${valores.marca || ''}">
-      <input type="text" placeholder="Modelo" class="p-modelo" aria-label="Modelo" value="${valores.modelo || ''}">
-      <input type="text" placeholder="N° de Serie" class="p-serie" aria-label="Número de serie" value="${valores.numero_serie || ''}">
-      <button type="button" class="btn-quitar-pieza" onclick="this.closest('.fila-pieza').remove()" aria-label="Quitar pieza" title="Quitar pieza"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>`;
-    cont.appendChild(fila);
-  }
-  function leerPiezasRef(contenedorId){
-    return Array.from(document.querySelectorAll(`#${contenedorId} .fila-pieza`)).map(fila => ({
-      cantidad: parseInt(fila.querySelector('.p-cantidad').value,10) || 1,
-      descripcion: fila.querySelector('.p-descripcion').value.trim(),
-      marca: fila.querySelector('.p-marca').value.trim(),
-      modelo: fila.querySelector('.p-modelo').value.trim(),
-      numero_serie: fila.querySelector('.p-serie').value.trim(),
-    })).filter(p=>p.descripcion);
-  }
+  let refIdCambio = null;
+  const trazosRef = crearFirma('canvasFirmaRef', 'firmaWrapRef');
 
   function abrirCompletar(idCambio){
-    refIdCambio = idCambio; trazosRef = [];
+    refIdCambio = idCambio;
+    trazosRef.limpiar();
     document.getElementById('modalRef').classList.remove('modal-consultar');
     document.querySelector('#modalRef .modal-header h2').textContent = 'Completar Cambio de Pieza';
     document.querySelector('#modalRef .btn-cancel').textContent = 'Cancelar';
     document.getElementById('formCompletar').action = `/refaccionamientos/completar/${idCambio}/`;
     document.getElementById('refListaDanadas').innerHTML = '';
     document.getElementById('refListaNuevas').innerHTML = '';
-    document.getElementById('valAlertRef').classList.remove('show');
+    limpiarValidacion('formCompletar');
     document.getElementById('refInfo').innerHTML = 'Cargando…';
     document.getElementById('modalRef').classList.add('open');
     fetch(`/refaccionamientos/datos/${idCambio}/`).then(r=>r.ok?r.json():null).then(d=>{
       if(!d) return;
-      document.getElementById('refInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${d.equipo || '—'}</div>`;
-      if(d.danadas && d.danadas.length){
-        d.danadas.forEach(p=>agregarFilaPiezaRef('refListaDanadas', p));
-      } else {
-        agregarFilaPiezaRef('refListaDanadas');
-      }
-      if(d.nuevas && d.nuevas.length){
-        d.nuevas.forEach(p=>agregarFilaPiezaRef('refListaNuevas', p));
-      } else {
-        agregarFilaPiezaRef('refListaNuevas');
-      }
-      setTimeout(iniciarCanvasRef, 50);
-    });
+      document.getElementById('refInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${esc(d.equipo || '—')}</div>`;
+      [['refListaDanadas', d.danadas], ['refListaNuevas', d.nuevas]].forEach(([lista, piezas])=>{
+        if(piezas && piezas.length) piezas.forEach(p=>agregarFilaPieza(lista, p));
+        else agregarFilaPieza(lista);
+      });
+    }).catch(()=>{ mostrarToast('No se pudo cargar la información. Revisa tu conexión e inténtalo de nuevo.', 'err'); });
   }
   function abrirConsultarCambio(idCambio){
     document.getElementById('modalRef').classList.add('modal-consultar');
@@ -336,66 +281,42 @@
     document.querySelector('#modalRef .btn-cancel').textContent = 'Cerrar';
     document.getElementById('refListaDanadas').innerHTML = '';
     document.getElementById('refListaNuevas').innerHTML = '';
-    document.getElementById('valAlertRef').classList.remove('show');
+    limpiarValidacion('formCompletar');
     document.getElementById('refInfo').innerHTML = 'Cargando…';
     document.getElementById('modalRef').classList.add('open');
     fetch(`/refaccionamientos/datos/${idCambio}/`).then(r=>r.ok?r.json():null).then(d=>{
       if(!d) return;
-      document.getElementById('refInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${d.equipo || '—'}</div>`;
-      (d.danadas || []).forEach(p=>agregarFilaPiezaRef('refListaDanadas', p));
-      (d.nuevas || []).forEach(p=>agregarFilaPiezaRef('refListaNuevas', p));
-    });
+      document.getElementById('refInfo').innerHTML = `<div class="info-readonly"><b>Equipo</b>${esc(d.equipo || '—')}</div>`;
+      (d.danadas || []).forEach(p=>agregarFilaPieza('refListaDanadas', p));
+      (d.nuevas || []).forEach(p=>agregarFilaPieza('refListaNuevas', p));
+    }).catch(()=>{ mostrarToast('No se pudo cargar la información. Revisa tu conexión e inténtalo de nuevo.', 'err'); });
   }
   function cerrarCompletar(){
     document.getElementById('modalRef').classList.remove('open');
     document.getElementById('modalRef').classList.remove('modal-consultar');
   }
 
-  function iniciarCanvasRef(){
-    const canvas = document.getElementById('canvasFirmaRef');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width; canvas.height = rect.height;
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-    canvas.onpointerdown = e=>{
-      dibujandoRef = true;
-      const r = canvas.getBoundingClientRect();
-      trazosRef.push([{x:e.clientX-r.left, y:e.clientY-r.top}]);
-      ctx.beginPath(); ctx.moveTo(e.clientX-r.left, e.clientY-r.top);
-      document.getElementById('firmaWrapRef').classList.add('firmado');
-    };
-    canvas.onpointermove = e=>{
-      if(!dibujandoRef) return;
-      const r = canvas.getBoundingClientRect();
-      const x=e.clientX-r.left, y=e.clientY-r.top;
-      trazosRef[trazosRef.length-1].push({x,y}); ctx.lineTo(x,y); ctx.stroke();
-    };
-    if (!canvas.dataset.evtSuelta) {
-      canvas.dataset.evtSuelta = '1';
-      window.addEventListener('pointerup', ()=>{ dibujandoRef=false; });
-    }
-  }
-  window.limpiarFirmaRef = function(){
-    trazosRef = [];
-    const canvas = document.getElementById('canvasFirmaRef');
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('firmaWrapRef').classList.remove('firmado');
-  };
+  window.limpiarFirmaRef = function(){ trazosRef.limpiar(); };
 
   function prepararEnvioRef(form){
-    const alertBox = document.getElementById('valAlertRef');
-    const danadas = leerPiezasRef('refListaDanadas');
-    const nuevas = leerPiezasRef('refListaNuevas');
-    if(danadas.length === 0 && nuevas.length === 0){
-      alertBox.innerHTML = '<svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg> Agrega al menos una pieza (dañada o nueva) para guardar.';
-      alertBox.classList.add('show');
+    limpiarValidacion(form);
+    const faltan = [];
+    const danadas = revisarPiezas('refListaDanadas','Accesorios dañados',faltan);
+    const nuevas  = revisarPiezas('refListaNuevas','Accesorios nuevos',faltan);
+    if(!danadas.usadas && !nuevas.usadas) faltan.push('Al menos una pieza, dañada o nueva');
+    if(faltan.length){
+      mostrarFaltantes('valAlertRef', faltan);
       return false;
     }
-    alertBox.classList.remove('show');
-    document.getElementById('danadasJsonRef').value = JSON.stringify(danadas);
-    document.getElementById('nuevasJsonRef').value = JSON.stringify(nuevas);
+    document.getElementById('danadasJsonRef').value = JSON.stringify(danadas.completas);
+    document.getElementById('nuevasJsonRef').value = JSON.stringify(nuevas.completas);
     document.getElementById('firmaJsonRef').value = trazosRef.length > 0 ? JSON.stringify(trazosRef) : '';
     return true;
   }
+  autoActualizar({
+    url: "{% url 'cambios_pieza_actualizacion' %}",
+    destino: '#cambiosPiezaTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+  });
 </script>
 {% endblock %}

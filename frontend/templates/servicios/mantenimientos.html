@@ -30,30 +30,8 @@
   <div class="tbl-scroll">
     <table>
           <thead><tr><th>Equipo</th><th>Descripción</th><th>Técnico</th><th>Origen</th><th class="tc">Estatus</th><th>Fecha</th><th class="tc">Reporte</th></tr></thead>
-          <tbody>
-            {% for r in registros %}
-            <tr>
-              <td class="cell-head" data-l="Equipo">{{ r.equipo|default:"—" }}</td>
-              <td class="cell-title" data-l="Descripción"><div class="tk-desc">{{ r.resumen|default:"—" }}</div></td>
-              <td data-l="Técnico">{{ r.tecnico|default:"—" }}</td>
-              <td data-l="Origen">{% if r.origen == 'ticket' %}<span class="origen-badge">Ticket #{{ r.id }}</span>{% else %}<span class="origen-badge">Independiente</span>{% endif %}</td>
-              <td class="tc cell-status" data-l="Estatus">
-                {% if r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
-                {% elif r.estatus == 'PTI' %}<span class="sbadge sb-proceso">Falta firma usuario</span>
-                {% else %}<span class="sbadge sb-pendiente">En diagnóstico</span>{% endif %}
-              </td>
-              <td class="txt-muted" data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
-              <td class="tc cell-actions" data-l="Reporte">
-                {% if r.estatus == 'PTI' %}<button type="button" class="btn-atender" onclick="abrirConsultarMant('{{ r.origen }}','{{ r.id }}')">Consultar</button>
-                {% elif r.estatus == 'FIN' %}
-                  {% if r.origen == 'ticket' %}<a href="{% url 'reporte_mantenimiento' r.id %}" target="_blank" class="btn-atender">Ver</a>
-                  {% else %}<a href="{% url 'reporte_mantenimiento_independiente' r.id %}" target="_blank" class="btn-atender">Ver</a>{% endif %}
-                {% else %}<span class="txt-muted">—</span>{% endif %}
-              </td>
-            </tr>
-            {% empty %}
-            <tr><td colspan="7"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-wrench"/></svg></div><div class="empty-txt">No hay mantenimientos registrados todavía.</div></div></td></tr>
-            {% endfor %}
+          <tbody id="mantenimientosTbody">
+            {% include "servicios/_filas_mantenimientos.html" %}
           </tbody>
         </table>
   </div>
@@ -65,7 +43,7 @@
 <div class="modal-overlay" id="modalNuevo" onclick="if(event.target===this) cerrarNuevo()">
   <div class="modal modal-lg">
     <div class="modal-header"><h2>Nuevo Mantenimiento</h2><button class="modal-close" onclick="cerrarNuevo()" aria-label="Cerrar" title="Cerrar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button></div>
-    <form id="formNuevo" method="POST" action="{% url 'servicio_mantenimiento_guardar' %}" onsubmit="return prepararEnvioM(this)">
+    <form id="formNuevo" method="POST" enctype="multipart/form-data" action="{% url 'servicio_mantenimiento_guardar' %}" onsubmit="return prepararEnvioM(this)">
       {% csrf_token %}
       <div class="modal-body">
         <div class="val-alert" id="valAlert"></div>
@@ -86,7 +64,7 @@
               </div>
             </div>
             <div class="form-field">
-              <label>Lugar de Actividad</label>
+              <label>Lugar de Actividad <span class="req">*</span></label>
               <div class="csel" id="cselLugar">
                 <div class="csel-trigger" onclick="toggleCsel('cselLugar')"><span class="csel-val csel-placeholder">— Selecciona —</span><span class="csel-arrow"></span></div>
                 <div class="csel-dropdown">
@@ -105,7 +83,9 @@
           <div class="m-section-title">Trabajo realizado</div>
           <div class="form-grid">
             <div class="form-field"><label>Descripción de lo realizado <span class="req">*</span></label><textarea name="descripcion" id="fDescripcion" rows="3" maxlength="500" placeholder="Trabajo ejecutado sobre el equipo"></textarea></div>
-            <div class="form-field"><label>Observaciones</label><textarea name="observaciones" id="fObservaciones" rows="3" maxlength="500"></textarea></div>
+            <div class="form-field"><label>Diagnóstico <span class="req">*</span></label><textarea name="diagnostico" id="fDiagnostico" rows="3" maxlength="1000" placeholder="Qué se encontró en el equipo"></textarea></div>
+            <div class="form-field"><label>Solución <span class="req">*</span></label><textarea name="solucion" id="fSolucion" rows="3" maxlength="1000" placeholder="Qué se hizo para resolverlo"></textarea></div>
+            <div class="form-field"><label>Observaciones <span class="req">*</span></label><textarea name="observaciones" id="fObservaciones" rows="3" maxlength="500"></textarea></div>
           </div>
         </div>
 
@@ -115,12 +95,28 @@
           <div class="hallazgo-box" id="camposHallazgo" hidden>
             <div class="form-grid cols-3">
               <div class="form-field full"><label>Descripción de la pieza <span class="req">*</span></label><input type="text" name="hallazgo_descripcion" id="hDescripcion" maxlength="200" placeholder="Pieza que hay que reemplazar"></div>
-              <div class="form-field"><label>Marca</label><input type="text" name="hallazgo_marca" id="hMarca" maxlength="100"></div>
-              <div class="form-field"><label>Modelo</label><input type="text" name="hallazgo_modelo" id="hModelo" maxlength="100"></div>
-              <div class="form-field"><label>N° de Serie</label><input type="text" name="hallazgo_serie" id="hSerie" maxlength="100"></div>
+              <div class="form-field"><label>Marca <span class="req">*</span></label><input type="text" name="hallazgo_marca" id="hMarca" maxlength="100"></div>
+              <div class="form-field"><label>Modelo <span class="req">*</span></label><input type="text" name="hallazgo_modelo" id="hModelo" maxlength="100"></div>
+              <div class="form-field"><label>N° de Serie <span class="req">*</span></label><input type="text" name="hallazgo_serie" id="hSerie" maxlength="100"></div>
             </div>
           </div>
           <input type="hidden" name="hallazgo_pieza_pendiente" id="hResumen">
+        </div>
+
+        <div class="m-section">
+          <div class="fotos-panel-title">Evidencia Fotográfica <span class="txt-opcional">(máx. 4, opcional)</span></div>
+          <div class="fotos-panel-grid">
+            {% for n in "1234" %}
+            <div class="foto-big-cell" id="mImgCell{{ forloop.counter }}">
+              <label class="foto-big-label" for="mImagen{{ forloop.counter }}"><span class="no-foto"><svg class="icon" aria-hidden="true"><use href="#ic-camera"/></svg><small>Foto {{ forloop.counter }}</small></span></label>
+              <img id="mImgPrev{{ forloop.counter }}" alt="">
+              <button type="button" class="foto-big-clear" onclick="limpiarFotoM({{ forloop.counter }})" aria-label="Quitar la foto" title="Quitar la foto"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>
+            </div>
+            {% endfor %}
+          </div>
+          {% for n in "1234" %}
+          <input type="file" class="foto-input" id="mImagen{{ forloop.counter }}" name="imagen_{{ forloop.counter }}" accept="image/*" onchange="previewFotoM(this,{{ forloop.counter }})">
+          {% endfor %}
         </div>
 
         <div class="m-section">
@@ -146,7 +142,7 @@
   <div class="modal modal-lg modal-consultar">
     <div class="modal-header"><h2>Mantenimiento <span class="modal-consultar-badge"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg> SOLO LECTURA</span></h2><button class="modal-close" onclick="cerrarConsultarMant()" aria-label="Cerrar" title="Cerrar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button></div>
     <div class="modal-body">
-      <div id="mantInfo" class="ficha">Cargando…</div>
+      <div id="mantInfo">Cargando…</div>
     </div>
     <div class="modal-footer">
       <button type="button" class="btn-cancel" onclick="cerrarConsultarMant()">Cerrar</button>
@@ -167,55 +163,60 @@
         return r.json();
       }), d=>{
       if(!d) return;
-      let html = `<div class="info-readonly"><b>Equipo</b>${d.equipo || '—'}</div>`;
-      if(d.lugar_actividad) html += `<div class="info-readonly"><b>Lugar de Actividad</b>${d.lugar_actividad}</div>`;
-      if(d.diagnostico) html += `<div class="info-readonly full"><b>Diagnóstico</b>${d.diagnostico}</div>`;
-      if(d.solucion) html += `<div class="info-readonly full"><b>Solución</b>${d.solucion}</div>`;
-      if(d.observacion) html += `<div class="info-readonly full"><b>Observación</b>${d.observacion}</div>`;
-      if(d.descripcion) html += `<div class="info-readonly full"><b>Descripción de lo realizado</b>${d.descripcion}</div>`;
-      if(d.observaciones) html += `<div class="info-readonly full"><b>Observaciones</b>${d.observaciones}</div>`;
-      if(d.hallazgo) html += `<div class="info-readonly full"><b>Hallazgo — falla pendiente de reemplazo</b>${d.hallazgo}</div>`;
-      html += `<div class="info-readonly"><b>Técnico</b>${d.tecnico || '—'}</div>`;
-      document.getElementById('mantInfo').innerHTML = html;
+      let html = `<div class="info-readonly"><b>Equipo</b>${esc(d.equipo || '—')}</div>`;
+      if(d.lugar_actividad) html += `<div class="info-readonly"><b>Lugar de Actividad</b>${esc(d.lugar_actividad)}</div>`;
+      if(d.diagnostico) html += `<div class="info-readonly full"><b>Diagnóstico</b>${esc(d.diagnostico)}</div>`;
+      if(d.solucion) html += `<div class="info-readonly full"><b>Solución</b>${esc(d.solucion)}</div>`;
+      if(d.observacion) html += `<div class="info-readonly full"><b>Observación</b>${esc(d.observacion)}</div>`;
+      if(d.descripcion) html += `<div class="info-readonly full"><b>Descripción de lo realizado</b>${esc(d.descripcion)}</div>`;
+      if(d.diagnostico) html += `<div class="info-readonly full"><b>Diagnóstico</b>${esc(d.diagnostico)}</div>`;
+      if(d.solucion) html += `<div class="info-readonly full"><b>Solución</b>${esc(d.solucion)}</div>`;
+      if(d.observaciones) html += `<div class="info-readonly full"><b>Observaciones</b>${esc(d.observaciones)}</div>`;
+      if(d.hallazgo) html += `<div class="info-readonly full"><b>Hallazgo — falla pendiente de reemplazo</b>${esc(d.hallazgo)}</div>`;
+      html += `<div class="info-readonly"><b>Técnico</b>${esc(d.tecnico || '—')}</div>`;
+      document.getElementById('mantInfo').innerHTML =
+        `<div class="m-par"><div class="ficha">${html}</div>${panelEvidencias(d.evidencias)}</div>`;
     });
   }
+  function panelEvidencias(urls){
+    const celdas = (urls && urls.length)
+      ? urls.map((u,i)=>`<a class="foto-big-cell loaded" href="${u}" target="_blank" rel="noopener" title="Abrir evidencia ${i+1}"><img src="${u}" alt="Evidencia ${i+1}"></a>`).join('')
+      : `<div class="foto-big-cell"><span class="foto-big-label"><span class="no-foto"><svg class="icon" aria-hidden="true"><use href="#ic-camera"/></svg><small>Sin evidencia</small></span></span></div>`;
+    return `<div class="panel-evidencias">
+        <div class="fotos-panel-title">Evidencia Fotográfica</div>
+        <div class="fotos-panel-grid">${celdas}</div>
+      </div>`;
+  }
   function cerrarConsultarMant(){ document.getElementById('modalConsultarMant').classList.remove('open'); }
+
+  function pintarFoto(celda, imagen, origen){
+    imagen.src = origen;
+    celda.classList.add('loaded');
+  }
+  function vaciarFoto(celda, imagen){
+    imagen.removeAttribute('src');
+    celda.classList.remove('loaded');
+  }
+  function previewFotoM(input, n){
+    const archivo = input.files[0];
+    if(!archivo) return;
+    const lector = new FileReader();
+    lector.onload = e => pintarFoto(document.getElementById('mImgCell'+n),
+                                    document.getElementById('mImgPrev'+n), e.target.result);
+    lector.readAsDataURL(archivo);
+  }
+  function limpiarFotoM(n){
+    document.getElementById('mImagen'+n).value = '';
+    vaciarFoto(document.getElementById('mImgCell'+n), document.getElementById('mImgPrev'+n));
+  }
+  function limpiarFotosM(){ [1,2,3,4].forEach(limpiarFotoM); }
 
   ['cselEquipo','cselLugar'].forEach(initCsel);
 
   const CAMPOS_HALLAZGO = ['hDescripcion','hMarca','hModelo','hSerie'];
 
-  let trazosM = [], dibujandoM = false;
-  function iniciarCanvasM(){
-    const canvas = document.getElementById('canvasFirmaM');
-    const ctx = canvas.getContext('2d');
-    const rect = canvas.getBoundingClientRect();
-    canvas.width = rect.width; canvas.height = rect.height;
-    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
-    canvas.onpointerdown = e=>{
-      dibujandoM = true;
-      const r = canvas.getBoundingClientRect();
-      trazosM.push([{x:e.clientX-r.left, y:e.clientY-r.top}]);
-      ctx.beginPath(); ctx.moveTo(e.clientX-r.left, e.clientY-r.top);
-      document.getElementById('firmaWrapM').classList.add('firmado');
-    };
-    canvas.onpointermove = e=>{
-      if(!dibujandoM) return;
-      const r = canvas.getBoundingClientRect();
-      const x=e.clientX-r.left, y=e.clientY-r.top;
-      trazosM[trazosM.length-1].push({x,y}); ctx.lineTo(x,y); ctx.stroke();
-    };
-    if (!canvas.dataset.evtSuelta) {
-      canvas.dataset.evtSuelta = '1';
-      window.addEventListener('pointerup', ()=>{ dibujandoM=false; });
-    }
-  }
-  window.limpiarFirmaM = function(){
-    trazosM = [];
-    const canvas = document.getElementById('canvasFirmaM');
-    canvas.getContext('2d').clearRect(0,0,canvas.width,canvas.height);
-    document.getElementById('firmaWrapM').classList.remove('firmado');
-  };
+  const trazosM = crearFirma('canvasFirmaM', 'firmaWrapM');
+  window.limpiarFirmaM = function(){ trazosM.limpiar(); };
 
   function alternarHallazgo(activo){
     const box = document.getElementById('camposHallazgo');
@@ -227,35 +228,49 @@
   function abrirNuevo(){
     document.getElementById('formNuevo').reset();
     limpiarFirmaM();
+    limpiarFotosM();
     resetCsel('cselEquipo', '— Selecciona un equipo —');
     resetCsel('cselLugar');
     alternarHallazgo(false);
-    document.getElementById('valAlert').classList.remove('show');
-    document.querySelectorAll('#formNuevo .error').forEach(e=>e.classList.remove('error'));
+    limpiarValidacion('formNuevo');
     document.getElementById('modalNuevo').classList.add('open');
-    setTimeout(iniciarCanvasM, 60);
   }
   function cerrarNuevo(){ document.getElementById('modalNuevo').classList.remove('open'); }
 
   // envío real de formulario (navegación completa): así el mensaje de éxito o
   // error de Django se ve en la página siguiente, sin que un fetch+reload se
   // lo coma al seguir la redirección de forma invisible.
+  const CAMPOS_MANT = [
+    ['fDescripcion',   'Descripción de lo realizado'],
+    ['fDiagnostico',   'Diagnóstico'],
+    ['fSolucion',      'Solución'],
+    ['fObservaciones', 'Observaciones'],
+  ];
+  const CAMPOS_PIEZA_HALLAZGO = [
+    ['hDescripcion', 'Descripción de la pieza'],
+    ['hMarca',       'Marca de la pieza'],
+    ['hModelo',      'Modelo de la pieza'],
+    ['hSerie',       'N° de Serie de la pieza'],
+  ];
+  function exigirTexto(campos, faltan){
+    campos.forEach(([id, etiqueta])=>{
+      if(!document.getElementById(id).value.trim()) marcarError(id, etiqueta, faltan);
+    });
+  }
+
   function prepararEnvioM(form){
-    const alertBox = document.getElementById('valAlert');
+    limpiarValidacion(form);
     const hallazgo = document.getElementById('chkHallazgo').checked;
     const faltan = [];
 
-    if(!document.getElementById('fEquipo').value) faltan.push('Equipo');
-    if(!document.getElementById('fDescripcion').value.trim()) faltan.push('Descripción de lo realizado');
-    if(hallazgo && !document.getElementById('hDescripcion').value.trim()) faltan.push('Descripción de la pieza');
-    if(trazosM.length === 0) faltan.push('Tu firma');
+    if(!document.getElementById('fEquipo').value) marcarCselError('cselEquipo','Equipo',faltan);
+    if(!document.getElementById('fLugar').value) marcarCselError('cselLugar','Lugar de Actividad',faltan);
+    exigirTexto(CAMPOS_MANT, faltan);
+    if(hallazgo) exigirTexto(CAMPOS_PIEZA_HALLAZGO, faltan);
+    if(trazosM.length === 0) marcarError('firmaWrapM','Tu firma',faltan);
 
     if(faltan.length){
-      alertBox.innerHTML = '<div class="val-alert-title"><svg class="icon icon-sm" aria-hidden="true">' +
-        '<use href="#ic-alert"/></svg> Faltan los siguientes campos obligatorios:</div><ul>' +
-        faltan.map(c=>`<li>${c}</li>`).join('') + '</ul>';
-      alertBox.classList.add('show');
-      alertBox.scrollIntoView({block:'nearest', behavior:'smooth'});
+      mostrarFaltantes('valAlert', faltan);
       return false;
     }
 
@@ -273,5 +288,10 @@
     document.getElementById('firmaJsonM').value = JSON.stringify(trazosM);
     return true;
   }
+  autoActualizar({
+    url: "{% url 'mantenimientos_actualizacion' %}",
+    destino: '#mantenimientosTbody',
+    consultaba: Number("{{ niveles.consultar|default:0 }}") === 1,
+  });
 </script>
 {% endblock %}

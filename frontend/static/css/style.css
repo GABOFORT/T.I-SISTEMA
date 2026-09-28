@@ -64,6 +64,8 @@
   --danger:         #fb7185;
   --danger-soft:    rgba(251, 113, 133, .12);
   --danger-border:  rgba(251, 113, 133, .30);
+  --danger-solid:   #d1394f;
+  --danger-solid-h: #e04459;
   --info:           #68a8fb;
   --info-soft:      rgba(104, 168, 251, .12);
   --info-border:    rgba(104, 168, 251, .30);
@@ -179,6 +181,8 @@
   --danger:         #c0233d;
   --danger-soft:    rgba(192, 35, 61, .08);
   --danger-border:  rgba(192, 35, 61, .24);
+  --danger-solid:   #c0233d;
+  --danger-solid-h: #a81c33;
   --info:           #1554bd;
   --info-soft:      rgba(21, 84, 189, .08);
   --info-border:    rgba(21, 84, 189, .24);
@@ -276,30 +280,38 @@ table { border-collapse: collapse; }
   overflow: hidden;
 }
 
-.sidebar-brand .s-icon {
+.sidebar-brand .brand-mark {
   width: 34px; height: 34px;
-  background: var(--primary);
-  border-radius: var(--radius-md);
-  display: flex; align-items: center; justify-content: center;
-  color: #fff;
   flex-shrink: 0;
+  object-fit: contain;
+  border-radius: var(--radius-md);
+  background: #fff;
 }
-.sidebar-brand .s-icon .icon { width: 19px; height: 19px; }
-
+.sidebar-brand .brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
 .sidebar-brand .s-name {
   font-size: var(--fs-h3);
   font-weight: 700;
+  line-height: 1.2;
   letter-spacing: -.01em;
   color: var(--text-primary);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .sidebar-brand .s-sub {
   font-size: var(--fs-caption);
-  color: var(--text-muted);
+  font-weight: 600;
+  line-height: 1.2;
   letter-spacing: .08em;
   text-transform: uppercase;
-  font-weight: 600;
+  color: var(--text-muted);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .sidebar-nav {
@@ -438,7 +450,7 @@ table { border-collapse: collapse; }
 .app-layout.sidebar-collapsed .sidebar { width: var(--sidebar-mini-w); }
 .app-layout.sidebar-collapsed .main-content { margin-left: var(--sidebar-mini-w); }
 .app-layout.sidebar-collapsed .sidebar-brand { padding: 0; justify-content: center; }
-.app-layout.sidebar-collapsed .sidebar-brand > div:not(.s-icon),
+.app-layout.sidebar-collapsed .sidebar-brand .brand-text { display: none; }
 .app-layout.sidebar-collapsed .nav-section-title,
 .app-layout.sidebar-collapsed .nav-item span:not(.n-icon):not(.n-badge),
 .app-layout.sidebar-collapsed .user-details,
@@ -623,13 +635,13 @@ table { border-collapse: collapse; }
 .btn,
 .btn-primary, .btn-nuevo, .btn-save, .btn-guardar, .btn-atender,
 .btn-secondary, .btn-cancel, .btn-imprimir, .btn-mini, .btn-mini-add,
-.btn-confirm-ok, .btn-aut, .btn-rec, .btn-limpiar-firma, .btn-add-disk,
+.btn-confirm-ok, .btn-aut, .btn-rec, .btn-danger, .btn-limpiar-firma, .btn-add-disk,
 .btn-quitar-pieza, .btn-ghost-dis, .btn-login {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: var(--space-2);
-  height: 38px;
+  height: 40px;
   padding: 0 var(--space-4);
   border-radius: var(--radius-md);
   border: 1px solid transparent;
@@ -692,15 +704,22 @@ table { border-collapse: collapse; }
 
 /* --- Peligro --- */
 .btn-danger, .btn-confirm-ok, .btn-rec {
-  background: var(--danger);
+  background: var(--danger-solid);
   color: #fff;
+  box-shadow: var(--shadow-sm);
 }
 .btn-danger:hover, .btn-confirm-ok:hover, .btn-rec:hover {
-  filter: brightness(1.08);
+  background: var(--danger-solid-h);
+  box-shadow: var(--shadow-md);
 }
-:root[data-theme="light"] .btn-danger:hover,
-:root[data-theme="light"] .btn-confirm-ok:hover,
-:root[data-theme="light"] .btn-rec:hover { filter: brightness(1.12); }
+.btn-danger:active, .btn-confirm-ok:active, .btn-rec:active {
+  background: var(--danger-solid);
+  box-shadow: none;
+}
+.btn-danger:focus-visible, .btn-confirm-ok:focus-visible, .btn-rec:focus-visible {
+  outline: 2px solid var(--danger-solid-h);
+  outline-offset: 2px;
+}
 
 /* Quitar una fila es una accion secundaria que se repite en cada renglon:
    en rojo solido competia con el boton de guardar y llenaba la seccion de
@@ -799,14 +818,15 @@ table { border-collapse: collapse; }
 /* --- Estado de carga --- */
 .btn.is-loading, .btn-primary.is-loading, .btn-nuevo.is-loading,
 .btn-save.is-loading, .btn-guardar.is-loading, .btn-atender.is-loading,
-.btn-login.is-loading, .btn-confirm-ok.is-loading, .btn-aut.is-loading, .btn-rec.is-loading {
+.btn-login.is-loading, .btn-confirm-ok.is-loading, .btn-aut.is-loading,
+.btn-rec.is-loading, .btn-danger.is-loading {
   pointer-events: none;
   color: transparent !important;
 }
 .btn.is-loading::after, .btn-primary.is-loading::after, .btn-nuevo.is-loading::after,
 .btn-save.is-loading::after, .btn-guardar.is-loading::after, .btn-atender.is-loading::after,
 .btn-login.is-loading::after, .btn-confirm-ok.is-loading::after,
-.btn-aut.is-loading::after, .btn-rec.is-loading::after {
+.btn-aut.is-loading::after, .btn-rec.is-loading::after, .btn-danger.is-loading::after {
   content: '';
   position: absolute;
   width: 15px; height: 15px;
@@ -1104,7 +1124,7 @@ a.stat-card:hover, a.tk-stat:hover, a.us-stat:hover, a.eq-stat:hover,
 .search-wrap { position: relative; flex: 1 1 260px; min-width: 200px; max-width: 420px; }
 .search-wrap input, .filter-input {
   width: 100%;
-  height: 38px;
+  height: 40px;
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1130,7 +1150,7 @@ a.stat-card:hover, a.tk-stat:hover, a.us-stat:hover, a.eq-stat:hover,
 }
 
 .tk-select, .us-select, .eq-select, .filter-select {
-  height: 38px;
+  height: 40px;
   background: var(--bg-input);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
@@ -1498,6 +1518,16 @@ input.error, textarea.error, select.error {
   border-color: var(--danger) !important;
   box-shadow: 0 0 0 3px var(--danger-soft);
 }
+/* Dentro de una envoltura el campo no tiene borde propio (lo anula con
+   !important): el rojo lo pinta la envoltura, igual que hace con el foco. */
+.prefix-wrap.error, .suffix-wrap.error, .input-wrap.error, .pass-wrap.error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
+.firma-wrap.error {
+  border-color: var(--danger);
+  box-shadow: 0 0 0 3px var(--danger-soft);
+}
 .field-error {
   font-size: var(--fs-label);
   color: var(--danger);
@@ -1854,6 +1884,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   font-weight: 600;
 }
 .csel-option.placeholder-opt { color: var(--text-muted); font-style: italic; }
+.csel-option[hidden] { display: none; }
 
 .csel.error .csel-trigger { border-color: var(--danger) !important; box-shadow: 0 0 0 3px var(--danger-soft); }
 .csel.locked .csel-trigger, .modal-ver .csel-trigger {
@@ -2153,6 +2184,13 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 }
 .modal-ver .csel-arrow { display: none; }
 .modal-ver .btn-save { display: none !important; }
+/* Los campos de la ficha ya quedan inertes arriba (pointer-events), pero los
+   botones que agregan o quitan discos no son campos: en consulta se retiran. */
+.modal-ver .btn-add-disk,
+.modal-ver .btn-agregar-disco,
+.modal-ver .disk-rm { display: none !important; }
+/* Sin el boton de quitar, la fila de disco pierde su ultima columna. */
+.modal-ver .disk-row { grid-template-columns: auto 1fr 1fr; }
 .overlay-ver .foto-big-clear { display: none !important; }
 .overlay-ver .foto-big-label { pointer-events: none; cursor: default; }
 
@@ -2188,6 +2226,127 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
 .confirm-msg strong { color: var(--text-primary); font-weight: 650; }
 .confirm-btns { display: flex; gap: var(--space-3); justify-content: center; flex-wrap: wrap; }
 .confirm-btns > * { min-width: 132px; }
+
+/* ── Modal de acción destructiva ── */
+.modal-peligro .modal-header { border-bottom-color: var(--danger-border); }
+.modal-peligro .modal-header::before { background: var(--danger); }
+.modal-peligro .modal-header h2 .folio {
+  color: var(--danger);
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.mh-icono {
+  width: 30px;
+  height: 30px;
+  flex-shrink: 0;
+  border-radius: var(--radius-full);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.modal-peligro .mh-icono {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
+.aviso {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  margin-bottom: var(--space-5);
+}
+.aviso .ap-icono { flex-shrink: 0; margin-top: 3px; }
+.aviso b {
+  display: block;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  margin-bottom: 3px;
+}
+.aviso p {
+  font-size: var(--fs-label);
+  color: var(--text-secondary);
+  line-height: 1.55;
+}
+.aviso strong { color: var(--text-primary); font-weight: 650; }
+
+.aviso-peligro {
+  background: var(--danger-soft);
+  border-color: var(--danger-border);
+}
+.aviso-peligro .ap-icono, .aviso-peligro b { color: var(--danger); }
+
+.aviso-info {
+  background: var(--info-soft);
+  border-color: var(--info-border);
+}
+.aviso-info .ap-icono { color: var(--info); }
+.aviso-info p { margin: 0; }
+
+.traspaso {
+  display: grid;
+  gap: var(--space-2);
+  margin-bottom: var(--space-5);
+}
+.traspaso-paso {
+  background: var(--bg-hover);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+  min-width: 0;
+}
+.traspaso-destino {
+  background: var(--bg-surface);
+  border-color: var(--primary-border);
+}
+.traspaso-rol {
+  display: block;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.traspaso-quien {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.traspaso-quien b {
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  color: var(--text-primary);
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+.traspaso-quien .sin-tecnico { color: var(--text-muted); font-weight: 500; }
+.traspaso-flecha {
+  justify-self: center;
+  display: flex;
+  color: var(--text-muted);
+  transform: rotate(90deg);
+}
+
+.campo-pie {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--space-1) var(--space-3);
+  margin-top: 6px;
+  font-size: var(--fs-label);
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.campo-pie .contador {
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+  margin-left: auto;
+}
+.campo-pie .contador.al-limite { color: var(--danger); font-weight: 650; }
 
 /* Lightbox de imágenes */
 .lb-overlay {
@@ -2724,6 +2883,12 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
    se ve lo bastante grande para reconocer el detalle del problema. */
 .fotos-panel > .fotos-panel-grid { grid-template-columns: repeat(2, 1fr); }
 
+.panel-evidencias { min-width: 0; align-self: start; }
+.ficha > .panel-evidencias.full { grid-column: 1 / -1; }
+a.foto-big-cell { display: block; text-decoration: none; }
+a.foto-big-cell:hover { border-color: var(--primary); }
+a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+
 .foto-big-cell {
   position: relative;
   border-radius: var(--radius-md);
@@ -2911,6 +3076,20 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   color: #fff;
   display: flex; align-items: center; justify-content: center;
 }
+.login-logo .brand-logo {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: min(225px, 66%);
+  aspect-ratio: 405 / 196;
+  margin: 0 auto var(--space-4);
+}
+.login-logo .brand-logo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 .login-logo .badge {
   display: block;
   background: none;
@@ -2918,16 +3097,17 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   padding: 0;
   font-size: var(--fs-display);
   font-weight: 700;
+  line-height: 1.15;
   letter-spacing: -.03em;
   color: var(--text-primary);
 }
-.login-logo p {
-  color: var(--text-muted);
-  font-size: var(--fs-label);
+.login-logo .badge-sub {
   margin-top: var(--space-1);
-  letter-spacing: .1em;
-  text-transform: uppercase;
+  font-size: var(--fs-label);
   font-weight: 600;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+  color: var(--text-muted);
 }
 .login-title {
   font-size: var(--fs-sm);
@@ -2942,6 +3122,14 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   text-align: center;
   font-size: var(--fs-label);
   color: var(--text-muted);
+}
+.login-credit {
+  margin-top: var(--space-2);
+  text-align: center;
+  font-size: var(--fs-caption);
+  letter-spacing: .04em;
+  color: var(--text-muted);
+  opacity: .75;
 }
 
 /* ==========================================================================
@@ -3011,7 +3199,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   /* El colapso a iconos no aplica en móvil */
   .app-layout.sidebar-collapsed .sidebar { width: min(300px, 84vw); }
   .app-layout.sidebar-collapsed .sidebar-brand { padding: 0 var(--space-5); justify-content: flex-start; }
-  .app-layout.sidebar-collapsed .sidebar-brand > div:not(.s-icon),
+  .app-layout.sidebar-collapsed .sidebar-brand .brand-text { display: flex; }
   .app-layout.sidebar-collapsed .nav-section-title,
   .app-layout.sidebar-collapsed .nav-item span:not(.n-icon):not(.n-badge),
   .app-layout.sidebar-collapsed .user-details,
@@ -3251,7 +3439,8 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
     padding: var(--space-3) var(--space-4) calc(var(--space-3) + env(safe-area-inset-bottom, 0px));
   }
   .modal-footer .btn-save, .modal-footer .btn-guardar,
-  .modal-footer .btn-atender, .modal-footer .btn-primary { flex: 1; }
+  .modal-footer .btn-atender, .modal-footer .btn-primary,
+  .modal-footer .btn-danger { flex: 1; }
 
   .confirm-overlay { align-items: flex-end; justify-content: flex-end; }
   .confirm-box {
@@ -3347,6 +3536,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   /* Rejillas auxiliares */
   .cards-row { grid-template-columns: 1fr; }
   .disk-row { grid-template-columns: auto 1fr auto; }
+  .modal-ver .disk-row { grid-template-columns: auto 1fr; }
   .fotos-panel-grid, .fotos-grid { grid-template-columns: 1fr 1fr; }
   .form-actions { flex-direction: column-reverse; }
   .form-actions > * { width: 100%; }
@@ -3479,4 +3669,20 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
   .page-body { padding: 0; max-width: none; }
   .tbl-wrap, .card, .panel-card, .stat-card { border-color: #ccc; box-shadow: none; }
   body { background: #fff; color: #000; }
+}
+
+.tk-rango {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  flex-wrap: wrap;
+}
+.tk-rango input[type="date"] { min-width: 9.5rem; }
+.tk-rango-sep {
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+@media (max-width: 599px) {
+  .tk-rango { width: 100%; }
+  .tk-rango input[type="date"] { flex: 1 1 8rem; min-width: 0; }
 }

@@ -1,0 +1,22 @@
+{% for r in registros %}
+<tr>
+  <td class="cell-head" data-l="Equipo">{{ r.equipo|default:"—" }}</td>
+  <td class="cell-title" data-l="Origen">{% if r.fk_ticket %}<span class="origen-badge">Ticket #{{ r.fk_ticket }}</span>{% else %}<span class="origen-badge">Independiente</span>{% endif %}</td>
+  <td data-l="Técnico">{{ r.tecnico|default:"—" }}</td>
+  <td class="tc cell-status" data-l="Estatus">
+    {% if r.estatus == 'ABIERTO' %}<span class="sbadge sb-abierto">Pendiente de refacción</span>
+    {% elif r.estatus == 'FIN' %}<span class="sbadge sb-finalizado">Finalizado</span>
+    {% elif r.estatus == 'PTI' %}<span class="sbadge sb-proceso">Falta firma usuario</span>
+    {% else %}<span class="sbadge sb-proceso">En proceso</span>{% endif %}
+  </td>
+  <td class="txt-muted" data-l="Fecha">{{ r.fecha|date:"d/m/Y" }}</td>
+  <td class="tc cell-actions" data-l="Acciones">
+    {% if r.estatus == 'ABIERTO' %}<button type="button" class="btn-atender" onclick="abrirCompletar('{{ r.id }}')">Completar</button>
+    {% elif r.estatus == 'PTI' %}<button type="button" class="btn-atender" onclick="abrirConsultarCambio('{{ r.id }}')">Consultar</button>
+    {% elif r.estatus == 'FIN' %}<a href="{% url 'reporte_cambio_pieza' r.id %}" target="_blank" class="btn-atender">Ver</a>
+    {% else %}<span class="txt-muted">—</span>{% endif %}
+  </td>
+</tr>
+{% empty %}
+<tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-cpu"/></svg></div><div class="empty-txt">No hay cambios de pieza registrados todavía.</div></div></td></tr>
+{% endfor %}
