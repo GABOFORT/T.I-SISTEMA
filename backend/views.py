@@ -11,6 +11,7 @@ from django.shortcuts import render, redirect
 from django.contrib import messages
 from django.http import JsonResponse, HttpResponse
 from django.template.loader import render_to_string
+from django.urls import reverse
 from django.db import connection, transaction, IntegrityError
 
 CLAVES_NIVEL = ('consultar', 'crear', 'modificar', 'eliminar', 'exportar', 'importar')
@@ -19,6 +20,43 @@ NIVEL_MINIMO = {'consultar': 1, 'crear': 0, 'modificar': 0,
 ESTATUS_VALIDOS = ('ACT', 'INA')
 TIPOS_EQUIPO = ('Laptop', 'PC', 'Servidor', 'Impresora')
 TIPOS_ASIGNABLES = ('Laptop', 'PC')
+PREFIJOS_EQUIPO = ('CECSA', 'MONITOREO', 'SERVIDOR')
+NOMBRE_EQUIPO_VALIDO = re.compile(rf"(?:{'|'.join(PREFIJOS_EQUIPO)})-[0-9]{{1,3}}")
+SERVICIOS_TICKET = ('es_mantenimiento', 'es_respaldo', 'es_cambio_pieza')
+CATEGORIAS_FALLA = (
+    {'clave': 'EQUIPO', 'nombre': 'Mi equipo de cómputo', 'equipo': 'propio',
+     'servicios': SERVICIOS_TICKET,
+     'ayuda': 'No enciende, lentitud, pantalla, teclado o batería de tu laptop o PC.'},
+    {'clave': 'IMPRESORA', 'nombre': 'Impresora / Escáner', 'equipo': 'impresora',
+     'servicios': ('es_mantenimiento', 'es_cambio_pieza'),
+     'ayuda': 'No imprime, atasco de papel, tóner o no escanea.'},
+    {'clave': 'RED', 'nombre': 'Red / Internet / Wi-Fi', 'equipo': None, 'servicios': (),
+     'ayuda': 'Sin internet, el Wi-Fi no conecta o falla el cable de red.'},
+    {'clave': 'CORREO', 'nombre': 'Correo electrónico', 'equipo': None, 'servicios': (),
+     'ayuda': 'No llegan correos, Outlook no abre o el buzón está lleno.'},
+    {'clave': 'CUENTAS', 'nombre': 'Cuentas y contraseñas', 'equipo': None, 'servicios': (),
+     'ayuda': 'Olvidé mi contraseña, cuenta bloqueada o acceso a carpetas.'},
+    {'clave': 'SISTEMAS', 'nombre': 'Sistemas y programas', 'equipo': None, 'servicios': (),
+     'ayuda': 'Office, licencias, instalar un programa o error en un sistema.'},
+    {'clave': 'ARCHIVOS', 'nombre': 'Carpetas compartidas / Archivos', 'equipo': None, 'servicios': (),
+     'ayuda': 'No veo la unidad de red o necesito recuperar un archivo.'},
+    {'clave': 'TELEFONIA', 'nombre': 'Telefonía / Extensiones', 'equipo': None, 'servicios': (),
+     'ayuda': 'Teléfono sin tono o cambio de extensión.'},
+    {'clave': 'CELULAR', 'nombre': 'Celular corporativo', 'equipo': None, 'servicios': (),
+     'ayuda': 'Configurar correo o aplicaciones, o falla del celular.'},
+    {'clave': 'PROYECTOR', 'nombre': 'Proyector / Sala de juntas', 'equipo': None, 'servicios': (),
+     'ayuda': 'No proyecta, cable HDMI o videollamada en sala.'},
+    {'clave': 'CAMARAS', 'nombre': 'Cámaras de seguridad', 'equipo': None, 'servicios': (),
+     'ayuda': 'Cámara sin imagen o falla del grabador.'},
+    {'clave': 'PERIFERICOS', 'nombre': 'Periféricos', 'equipo': None, 'servicios': (),
+     'ayuda': 'Mouse, teclado, monitor, diadema o cargador.'},
+    {'clave': 'SOLICITUD', 'nombre': 'Solicitud de equipo o accesorio', 'equipo': None, 'servicios': (),
+     'ayuda': 'Necesitas una laptop, monitor, mouse u otro accesorio nuevo.'},
+    {'clave': 'OTRO', 'nombre': 'Otro', 'equipo': None, 'servicios': (),
+     'ayuda': 'Describe con detalle lo que necesitas.'},
+)
+CATEGORIA_FALLA = {c['clave']: c for c in CATEGORIAS_FALLA}
+CAMPOS_OBLIGATORIOS_TICKET = ('titulo', 'area', 'dirigido_personal', 'categoria', 'descripcion')
 MAX_INTENTOS = 5
 BLOQUEO_MINUTOS = 15
 
@@ -555,7 +593,7 @@ def _tickets_y_stats(request):
                    t.estatus, t.fecha_creacion, t.fk_equipo, t.fk_nombre_equipo,
                    t.estatus_usuario, t.descripcion,
                    u.nombre, u.apellido_paterno, u.apellido_materno,
-                   t.motivo_cancelacion
+                   t.motivo_cancelacion, t.categoria
             FROM ticket_usuario t
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
             {filtro_where}
@@ -565,8 +603,8 @@ def _tickets_y_stats(request):
         """, filtro_params + [TOPE_FILAS])
         cols = ['id_ticket','titulo','area','dirigido_personal',
                 'estatus','fecha_creacion','fk_equipo','fk_nombre_equipo','estatus_usuario','descripcion',
-                'creador_nombre','creador_apellido','creador_materno','motivo_cancelacion']
-        tickets = [dict(zip(cols, r)) for r in cursor.fetchall()]
+                'creador_nombre','creador_apellido','creador_materno','motivo_cancelacion','categoria']
+        tickets = _con_nombre_categoria([dict(zip(cols, r)) for r in cursor.fetchall()])
         # Sin JOIN a usuarios: no se usa ninguna de sus columnas y, al ser
         # LEFT JOIN, tampoco filtraba filas. El resultado es idéntico.
         cursor.execute(f"""
@@ -606,16 +644,81 @@ def _equipo_para_ticket(cursor, request, fk_equipo):
     return row[0], row[1]
 
 
+def _nombre_categoria(clave):
+    categoria = CATEGORIA_FALLA.get(clave)
+    return categoria['nombre'] if categoria else ''
+
+
+def _con_nombre_categoria(tickets):
+    for ticket in tickets:
+        ticket['categoria_nombre'] = _nombre_categoria(ticket['categoria'])
+    return tickets
+
+
+def _servicios_permitidos(categoria, fk_equipo):
+    """Servicios que puede generar la atención: todos necesitan un equipo
+    registrado, y el tipo de falla acota cuáles aplican."""
+    if not fk_equipo or categoria not in CATEGORIA_FALLA:
+        return ()
+    return CATEGORIA_FALLA[categoria]['servicios']
+
+
+def _impresoras_activas(cursor):
+    cursor.execute("""
+        SELECT id_equipo, nombre_equipo FROM cat_equipos
+        WHERE tipo_equipo = 'Impresora' AND estatus != 'INA'
+        ORDER BY nombre_equipo
+    """)
+    return [{'id_equipo': r[0], 'nombre_equipo': r[1]} for r in cursor.fetchall()]
+
+
+def _campos_ticket(request):
+    return {
+        'titulo':            _texto(request, 'titulo', 200),
+        'area':              _texto(request, 'id_area', 100),
+        'dirigido_personal': _texto(request, 'id_dirigido', 100),
+        'categoria':         _opcion(request.POST.get('categoria'), CATEGORIA_FALLA),
+        'fk_equipo':         _texto(request, 'fk_equipo', 6) or None,
+        'descripcion':       _texto(request, 'descripcion', 1000),
+        'observacion':       _texto(request, 'observaciones', 1000) or None,
+    }
+
+
+def _equipo_del_ticket(cursor, request, categoria, fk_equipo):
+    """Devuelve (id, nombre, error) del equipo según el tipo de falla: el
+    propio es obligatorio, la impresora lo es en cuanto haya alguna
+    registrada, y las demás categorías no se ligan a ningún equipo."""
+    tipo_equipo = CATEGORIA_FALLA[categoria]['equipo']
+    if tipo_equipo == 'propio':
+        if not fk_equipo:
+            return None, None, 'Selecciona el equipo de cómputo que presenta la falla.'
+        id_equipo, nombre = _equipo_para_ticket(cursor, request, fk_equipo)
+        if not id_equipo:
+            return None, None, 'El equipo seleccionado no está asignado a ti.'
+        return id_equipo, nombre, None
+    if tipo_equipo == 'impresora':
+        impresoras = {i['id_equipo']: i['nombre_equipo'] for i in _impresoras_activas(cursor)}
+        if not impresoras:
+            return None, None, None
+        if fk_equipo not in impresoras:
+            return None, None, 'Selecciona la impresora que presenta la falla.'
+        return fk_equipo, impresoras[fk_equipo], None
+    return None, None, None
+
+
 @login_requerido
 def tickets_lista(request):
     tickets, stats = _tickets_y_stats(request)
     desde, hasta = _ventana(request)
     with connection.cursor() as cursor:
         equipos = _equipos_seleccionables(cursor, request)
+        impresoras = _impresoras_activas(cursor)
     ctx = {
-        'tickets': tickets,
-        'equipos': equipos,
-        'stats':   stats,
+        'tickets':    tickets,
+        'equipos':    equipos,
+        'impresoras': impresoras,
+        'categorias': CATEGORIAS_FALLA,
+        'stats':      stats,
         **_ctx_ventana(desde, hasta, len(tickets)),
     }
     return render(request, 'tickets/lista.html', ctx)
@@ -631,42 +734,38 @@ def tickets_actualizacion(request):
 def ticket_guardar(request):
     if request.method != 'POST':
         return redirect('tickets_lista')
-    titulo            = _texto(request, 'titulo', 200)
-    area              = _texto(request, 'id_area', 100)
-    dirigido_personal = _texto(request, 'id_dirigido', 100)
-    fk_equipo         = _texto(request, 'fk_equipo', 6) or None
-    descripcion       = _texto(request, 'descripcion', 1000)
-    observacion       = _texto(request, 'observaciones', 1000) or None
-    fk_usuario        = request.session.get('usuario_id')
-    if not titulo or not area or not dirigido_personal or not fk_equipo or not descripcion:
+    datos = _campos_ticket(request)
+    if not all(datos[campo] for campo in CAMPOS_OBLIGATORIOS_TICKET):
         messages.error(request, 'Faltan campos obligatorios.')
         return redirect('tickets_lista')
     fotos = []
     for i in range(1, 5):
-        datos, error = _leer_foto(request.FILES.get(f'foto{i}'))
+        foto, error = _leer_foto(request.FILES.get(f'foto{i}'))
         if error:
             messages.error(request, error)
             return redirect('tickets_lista')
-        fotos.append(datos)
+        fotos.append(foto)
     with connection.cursor() as cursor:
-        fk_equipo, fk_nombre_equipo = _equipo_para_ticket(cursor, request, fk_equipo)
-        if not fk_equipo:
-            messages.error(request, 'El equipo seleccionado no está asignado a ti.')
+        fk_equipo, fk_nombre_equipo, error = _equipo_del_ticket(
+            cursor, request, datos['categoria'], datos['fk_equipo'])
+        if error:
+            messages.error(request, error)
             return redirect('tickets_lista')
         cursor.execute("""
             INSERT INTO ticket_usuario
-              (titulo, area, dirigido_personal, descripcion, observacion_opcional,
+              (titulo, area, dirigido_personal, categoria, descripcion, observacion_opcional,
                estatus_usuario, fk_usuario, fecha_creacion,
                fk_equipo, fk_nombre_equipo, estatus,
                foto1, foto2, foto3, foto4)
-            VALUES (%s,%s,%s,%s,%s, FALSE,%s,%s, %s,%s,'PEN', %s,%s,%s,%s)
+            VALUES (%s,%s,%s,%s,%s,%s, FALSE,%s,%s, %s,%s,'PEN', %s,%s,%s,%s)
         """, [
-            titulo, area, dirigido_personal, descripcion, observacion,
-            fk_usuario, datetime.now(),
+            datos['titulo'], datos['area'], datos['dirigido_personal'], datos['categoria'],
+            datos['descripcion'], datos['observacion'],
+            request.session.get('usuario_id'), datetime.now(),
             fk_equipo, fk_nombre_equipo,
             fotos[0], fotos[1], fotos[2], fotos[3],
         ])
-    messages.success(request, f'Ticket "{titulo}" creado correctamente.')
+    messages.success(request, f'Ticket "{datos["titulo"]}" creado correctamente.')
     return redirect('tickets_lista')
 
 @login_requerido
@@ -678,7 +777,8 @@ def ticket_datos(request, id_ticket):
             SELECT id_ticket, titulo, area, dirigido_personal, descripcion,
                    observacion_opcional, estatus, fk_equipo, fk_nombre_equipo,
                    estatus_usuario,
-                   foto1 IS NOT NULL, foto2 IS NOT NULL, foto3 IS NOT NULL, foto4 IS NOT NULL
+                   foto1 IS NOT NULL, foto2 IS NOT NULL, foto3 IS NOT NULL, foto4 IS NOT NULL,
+                   categoria
             FROM ticket_usuario WHERE id_ticket = %s
         """, [id_ticket])
         row = cursor.fetchone()
@@ -699,11 +799,12 @@ def ticket_datos(request, id_ticket):
         'tiene_foto2':       bool(row[11]),
         'tiene_foto3':       bool(row[12]),
         'tiene_foto4':       bool(row[13]),
+        'categoria':         row[14] or '',
     })
 
 @login_requerido
 @nivel_requerido('consultar')
-@propietario_requerido(_es_ticket_propio)
+@propietario_requerido(_ve_atencion)
 def ticket_foto(request, id_ticket, n):
     from django.http import HttpResponse, Http404
     col = f'foto{n}'
@@ -725,35 +826,35 @@ def ticket_actualizar(request, id_ticket):
     if not _ticket_es_propio(request, id_ticket):
         messages.error(request, 'No puedes modificar un ticket que no es tuyo.')
         return redirect('tickets_lista')
-    titulo      = _texto(request, 'titulo', 200)
-    area        = _texto(request, 'id_area', 100)
-    dirigido    = _texto(request, 'id_dirigido', 100)
-    fk_equipo   = _texto(request, 'fk_equipo', 6) or None
-    descripcion = _texto(request, 'descripcion', 1000)
-    observacion = _texto(request, 'observaciones', 1000) or None
+    datos = _campos_ticket(request)
+    if not all(datos[campo] for campo in CAMPOS_OBLIGATORIOS_TICKET):
+        messages.error(request, 'Faltan campos obligatorios.')
+        return redirect('tickets_lista')
     foto_sets, foto_vals = [], []
     for i in range(1, 5):
-        datos, error = _leer_foto(request.FILES.get(f'foto{i}'))
+        foto, error = _leer_foto(request.FILES.get(f'foto{i}'))
         if error:
             messages.error(request, error)
             return redirect('tickets_lista')
-        if datos:
+        if foto:
             foto_sets.append(f'foto{i}=%s')
-            foto_vals.append(datos)
+            foto_vals.append(foto)
     extra = (', ' + ', '.join(foto_sets)) if foto_sets else ''
     with connection.cursor() as cursor:
-        fk_equipo, fk_nombre = _equipo_para_ticket(cursor, request, fk_equipo)
-        if not fk_equipo:
-            messages.error(request, 'El equipo seleccionado no está asignado a ti.')
+        fk_equipo, fk_nombre, error = _equipo_del_ticket(
+            cursor, request, datos['categoria'], datos['fk_equipo'])
+        if error:
+            messages.error(request, error)
             return redirect('tickets_lista')
         cursor.execute(f"""
             UPDATE ticket_usuario
-            SET titulo=%s, area=%s, dirigido_personal=%s,
+            SET titulo=%s, area=%s, dirigido_personal=%s, categoria=%s,
                 descripcion=%s, observacion_opcional=%s,
                 fk_equipo=%s, fk_nombre_equipo=%s{extra}
             WHERE id_ticket=%s AND estatus_usuario IS NOT TRUE
-        """, [titulo, area, dirigido, descripcion, observacion,
-               fk_equipo, fk_nombre] + foto_vals + [id_ticket])
+        """, [datos['titulo'], datos['area'], datos['dirigido_personal'], datos['categoria'],
+              datos['descripcion'], datos['observacion'],
+              fk_equipo, fk_nombre] + foto_vals + [id_ticket])
         if cursor.rowcount == 0:
             messages.error(request, 'No se pudo actualizar el ticket (ya cerrado o no encontrado).')
             return redirect('tickets_lista')
@@ -804,7 +905,7 @@ def _seguimiento_tickets(request):
                       ORDER BY c.fecha_creacion DESC LIMIT 1) AS id_cambio,
                    s.numero_atencion, s.fk_usuario_ti,
                    ti.nombre, ti.apellido_paterno,
-                   t.motivo_cancelacion
+                   t.motivo_cancelacion, t.categoria
             FROM ticket_usuario t
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
             {ULTIMA_ATENCION}
@@ -822,8 +923,8 @@ def _seguimiento_tickets(request):
                 'creador_nombre','creador_apellido','creador_materno','estatus_firmas','es_propio',
                 'es_mantenimiento','es_respaldo','es_cambio_pieza','id_respaldo','id_cambio',
                 'numero_atencion','fk_usuario_ti','tecnico_nombre','tecnico_apellido',
-                'motivo_cancelacion']
-        return [dict(zip(cols, r)) for r in cursor.fetchall()]
+                'motivo_cancelacion','categoria']
+        return _con_nombre_categoria([dict(zip(cols, r)) for r in cursor.fetchall()])
 
 @login_requerido
 def tickets_seguimiento(request):
@@ -834,8 +935,9 @@ def tickets_seguimiento(request):
             tecnicos = _tecnicos_ti(cursor)
     tickets = _seguimiento_tickets(request)
     ctx = {
-        'tickets': tickets,
-        'tecnicos': tecnicos,
+        'tickets':    tickets,
+        'tecnicos':   tecnicos,
+        'categorias': CATEGORIAS_FALLA,
         **_ctx_ventana(desde, hasta, len(tickets)),
     }
     return render(request, 'tickets/seguimiento.html', ctx)
@@ -1053,7 +1155,8 @@ def atencion_datos(request, id_ticket):
                    t.titulo, t.descripcion, t.fk_nombre_equipo,
                    u.nombre, u.apellido_paterno, u.apellido_materno,
                    s.es_mantenimiento, s.es_respaldo, s.es_cambio_pieza,
-                   s.numero_atencion, s.motivo_reapertura
+                   s.numero_atencion, s.motivo_reapertura,
+                   t.categoria, t.fk_equipo
             FROM seguimiento_ticket s
             JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
             LEFT JOIN usuarios u ON u.id_usuario = t.fk_usuario
@@ -1085,6 +1188,8 @@ def atencion_datos(request, id_ticket):
             'es_cambio_pieza':    bool(row[19]),
             'numero_atencion':    row[20] or 1,
             'motivo_reapertura':  row[21] or '',
+            'ticket_categoria':   _nombre_categoria(row[22]),
+            'servicios_permitidos': list(_servicios_permitidos(row[22], row[23])),
         }
         if data['es_respaldo']:
             cursor.execute("""
@@ -1137,6 +1242,90 @@ def atencion_imagen(request, id_ticket, n):
     datos = bytes(row[0])
     return HttpResponse(datos, content_type=_tipo_imagen(datos))
 
+def _fecha_texto(valor):
+    return valor.strftime('%d/%m/%Y %H:%M') if valor else ''
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def ticket_detalle(request, id_ticket):
+    """Vista de solo lectura para T.I: lo que reportó el usuario y, si ya
+    existe, la última atención con sus servicios, evidencias y firmas."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT t.titulo, t.area, t.descripcion, t.observacion_opcional, t.categoria,
+                   t.fk_nombre_equipo, t.estatus, t.fecha_creacion, t.fecha_cierre,
+                   t.motivo_cancelacion, t.fecha_cancelacion,
+                   uc.nombre, uc.apellido_paterno, uc.apellido_materno,
+                   ucan.nombre, ucan.apellido_paterno,
+                   t.foto1 IS NOT NULL, t.foto2 IS NOT NULL, t.foto3 IS NOT NULL, t.foto4 IS NOT NULL
+            FROM ticket_usuario t
+            LEFT JOIN usuarios uc   ON uc.id_usuario   = t.fk_usuario
+            LEFT JOIN usuarios ucan ON ucan.id_usuario = t.fk_usuario_cancelo
+            WHERE t.id_ticket = %s
+        """, [id_ticket])
+        ticket = cursor.fetchone()
+        if not ticket:
+            return JsonResponse({'error': 'No encontrado'}, status=404)
+        cursor.execute("""
+            SELECT s.numero_atencion, s.estatus_firmas, s.diagnostico, s.solucion, s.observacion,
+                   s.tipo_ticket, s.lugar_actividad, s.es_mantenimiento, s.es_respaldo,
+                   s.es_cambio_pieza, s.motivo_reapertura, s.fecha_creacion_atencion,
+                   s.fecha_cierre_atencion, s.firma_ti IS NOT NULL, s.firma_usuario IS NOT NULL,
+                   ti.nombre, ti.apellido_paterno, ti.apellido_materno,
+                   s.imagen_1 IS NOT NULL, s.imagen_2 IS NOT NULL,
+                   s.imagen_3 IS NOT NULL, s.imagen_4 IS NOT NULL
+            FROM seguimiento_ticket s
+            LEFT JOIN usuarios ti ON ti.id_usuario = s.fk_usuario_ti
+            WHERE s.fk_ticket = %s
+            ORDER BY s.numero_atencion DESC
+            LIMIT 1
+        """, [id_ticket])
+        atencion = cursor.fetchone()
+    datos = {
+        'id_ticket':          id_ticket,
+        'titulo':             ticket[0] or '',
+        'area':               ticket[1] or '',
+        'descripcion':        ticket[2] or '',
+        'observacion':        ticket[3] or '',
+        'categoria':          _nombre_categoria(ticket[4]),
+        'equipo':             ticket[5] or '',
+        'estatus':            ticket[6] or '',
+        'fecha_creacion':     _fecha_texto(ticket[7]),
+        'fecha_envio':        _fecha_texto(ticket[8]),
+        'motivo_cancelacion': ticket[9] or '',
+        'fecha_cancelacion':  _fecha_texto(ticket[10]),
+        'creador':            _nombre_completo(*ticket[11:14]),
+        'cancelo':            _nombre_completo(ticket[14], ticket[15], None),
+        'fotos':              [reverse('ticket_foto', args=[id_ticket, n])
+                               for n, tiene in enumerate(ticket[16:20], start=1) if tiene],
+        'atencion':           None,
+    }
+    if atencion:
+        datos['atencion'] = {
+            'numero':            atencion[0] or 1,
+            'estatus_firmas':    atencion[1] or '',
+            'diagnostico':       atencion[2] or '',
+            'solucion':          atencion[3] or '',
+            'observacion':       atencion[4] or '',
+            'tipo_ticket':       atencion[5] or '',
+            'lugar_actividad':   atencion[6] or '',
+            'servicios':         [nombre for nombre, marcado in
+                                  zip(('Mantenimiento', 'Respaldo', 'Cambio de Pieza'), atencion[7:10])
+                                  if marcado],
+            'motivo_reapertura': atencion[10] or '',
+            'fecha_inicio':      _fecha_texto(atencion[11]),
+            'fecha_cierre':      _fecha_texto(atencion[12]),
+            'firmo_ti':          bool(atencion[13]),
+            'firmo_usuario':     bool(atencion[14]),
+            'tecnico':           _nombre_completo(*atencion[15:18]),
+            'evidencias':        [reverse('atencion_imagen', args=[id_ticket, n])
+                                  for n, tiene in enumerate(atencion[18:22], start=1) if tiene],
+        }
+    return JsonResponse(datos)
+
+
 @login_requerido
 @rol_requerido('ti1')
 @nivel_requerido('modificar')
@@ -1149,18 +1338,14 @@ def atencion_guardar(request, id_ticket):
     tipo_ticket     = _texto(request, 'tipo_ticket', 20)
     lugar_actividad = _texto(request, 'lugar_actividad', 20)
     firma_ti_json   = request.POST.get('firma_ti_json', '').strip()
-    es_mantenimiento = request.POST.get('es_mantenimiento') == '1'
-    es_respaldo      = request.POST.get('es_respaldo') == '1'
-    es_cambio_pieza  = request.POST.get('es_cambio_pieza') == '1'
+    servicios_marcados = {s for s in SERVICIOS_TICKET if request.POST.get(s) == '1'}
     if not diagnostico or not solucion or not tipo_ticket or not lugar_actividad:
         messages.error(request, 'Diagnóstico, Solución, Tipo de Ticket y Lugar de Actividad son obligatorios.')
         return redirect('tickets_seguimiento')
     sets, vals = [
         'diagnostico=%s', 'solucion=%s', 'observacion=%s',
         'tipo_ticket=%s', 'lugar_actividad=%s',
-        'es_mantenimiento=%s', 'es_respaldo=%s', 'es_cambio_pieza=%s',
-    ], [diagnostico, solucion, observacion, tipo_ticket, lugar_actividad,
-        es_mantenimiento, es_respaldo, es_cambio_pieza]
+    ], [diagnostico, solucion, observacion, tipo_ticket, lugar_actividad]
     for i in range(1, 5):
         datos, error = _leer_foto(request.FILES.get(f'imagen_{i}'))
         if error:
@@ -1181,6 +1366,17 @@ def atencion_guardar(request, id_ticket):
         if not actual:
             messages.error(request, 'No se pudo guardar (el ticket no está en atención).')
             return redirect('tickets_seguimiento')
+        cursor.execute("""
+            SELECT fk_usuario, fk_equipo, fk_nombre_equipo, categoria
+            FROM ticket_usuario WHERE id_ticket = %s
+        """, [id_ticket])
+        creador_id, fk_equipo, fk_nombre_equipo, categoria = cursor.fetchone()
+        servicios = servicios_marcados.intersection(_servicios_permitidos(categoria, fk_equipo))
+        es_respaldo = 'es_respaldo' in servicios
+        es_cambio_pieza = 'es_cambio_pieza' in servicios
+        for servicio in SERVICIOS_TICKET:
+            sets.append(f'{servicio}=%s')
+            vals.append(servicio in servicios)
         cursor.execute(f"""
             UPDATE seguimiento_ticket SET {', '.join(sets)}
             WHERE fk_ticket=%s AND id_atencion=%s AND estatus_firmas='PEN'
@@ -1188,10 +1384,6 @@ def atencion_guardar(request, id_ticket):
         if cursor.rowcount == 0:
             messages.error(request, 'No se pudo guardar (el registro ya fue firmado o no existe).')
             return redirect('tickets_seguimiento')
-        cursor.execute("""
-            SELECT fk_usuario, fk_equipo, fk_nombre_equipo, titulo FROM ticket_usuario WHERE id_ticket = %s
-        """, [id_ticket])
-        creador_id, fk_equipo, fk_nombre_equipo, titulo_ticket = cursor.fetchone()
 
         # --- Respaldo, si se marcó: solo crea el registro pendiente (una sola vez;
         # si ya existe no se duplica). El detalle se completa después desde el
@@ -2241,7 +2433,7 @@ def reporte_actividades_documento_pdf(request):
     response['Cache-Control'] = 'no-store'
     return response
 
-REPORTE_CODIGO = 'F-CECSA-ST-06'
+REPORTE_CODIGO = 'F-CECSA-TI-06'
 REPORTE_TITULO = 'FORMATO DE REPORTE DE MANTENIMIENTO Y ATENCIÓN A EQUIPOS'
 REPORTE_ACCION = 'SE REALIZA MANTENIMIENTO Y/O ATENCIÓN TÉCNICA AL EQUIPO DE COMPUTO'
 REPORTE_REVISION = '05 JULIO 2026'
@@ -2273,7 +2465,8 @@ def _atencion_para_reporte(cursor, id_ticket, atencion):
                uc.nombre, uc.apellido_paterno, uc.apellido_materno,
                ti.nombre, ti.apellido_paterno, ti.apellido_materno,
                s.firma_ti, s.es_mantenimiento, s.numero_atencion,
-               s.es_respaldo, s.es_cambio_pieza
+               s.es_respaldo, s.es_cambio_pieza, t.categoria,
+               s.firma_usuario, t.fk_equipo
         FROM seguimiento_ticket s
         JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
         LEFT JOIN usuarios uc ON uc.id_usuario = t.fk_usuario
@@ -2286,8 +2479,54 @@ def _atencion_para_reporte(cursor, id_ticket, atencion):
     return cursor.fetchone()
 
 
+def _firma_guardada(dato):
+    """Trazos, nombre e id del firmante de una firma guardada por _firma_obj."""
+    if isinstance(dato, str):
+        dato = json_lib.loads(dato)
+    if not isinstance(dato, dict):
+        return [], '', None
+    return dato.get('firma') or [], dato.get('nombre') or '', dato.get('usuario_id')
+
+
+def _puesto_usuario(cursor, usuario_id):
+    if not usuario_id:
+        return ''
+    cursor.execute("""
+        SELECT p.nombre_puesto FROM usuarios u
+        LEFT JOIN cat_puestos p ON p.id_puesto = u.fk_puesto
+        WHERE u.id_usuario = %s
+    """, [usuario_id])
+    fila = cursor.fetchone()
+    return fila[0] if fila and fila[0] else ''
+
+
+def _nombre_resguardante(cursor, fk_equipo):
+    if not fk_equipo:
+        return ''
+    cursor.execute("""
+        SELECT u.nombre, u.apellido_paterno, u.apellido_materno, e.usuario_asignado
+        FROM cat_equipos e
+        LEFT JOIN usuarios u ON u.id_usuario = e.fk_usuario_asignado
+        WHERE e.id_equipo = %s
+    """, [fk_equipo])
+    fila = cursor.fetchone()
+    if not fila:
+        return ''
+    return _nombre_completo(*fila[:3]) or fila[3] or ''
+
+
+def _ctx_firmas(cursor, firma_ti, firma_usuario, firmante_por_omision):
+    trazos_ti, _, _ = _firma_guardada(firma_ti)
+    trazos_usuario, firmante, firmante_id = _firma_guardada(firma_usuario)
+    return {
+        'firma_ti_json':      json_lib.dumps(trazos_ti),
+        'firma_usuario_json': json_lib.dumps(trazos_usuario) if trazos_usuario else '',
+        'firmante_nombre':    firmante or firmante_por_omision,
+        'firmante_puesto':    _puesto_usuario(cursor, firmante_id),
+    }
+
+
 def _reporte_ticket(request, id_ticket, clave):
-    import json as json_lib
     from django.urls import reverse
     if not _puede_ver_atencion(request, id_ticket):
         messages.error(request, 'No tienes permiso para ver este reporte.')
@@ -2301,6 +2540,9 @@ def _reporte_ticket(request, id_ticket, clave):
         evidencias = _urls_evidencia(
             cursor, 'seguimiento_ticket', 'fk_ticket', id_ticket, 'atencion_imagen',
             'ORDER BY numero_atencion DESC LIMIT 1') if row else []
+        resguardante = _nombre_resguardante(cursor, row[26]) if row else ''
+        creador = ' '.join(p for p in row[13:16] if p) if row else ''
+        firmas = _ctx_firmas(cursor, row[19], row[25], creador) if row else {}
     if not row or row[11] != 'FIN':
         messages.error(request, 'El reporte solo está disponible cuando el ticket ya fue firmado por ambas partes.')
         return redirect('tickets_seguimiento')
@@ -2311,10 +2553,6 @@ def _reporte_ticket(request, id_ticket, clave):
     if clave == 'atencion' and con_servicio:
         messages.error(request, 'Este ticket tiene un reporte de servicio específico; consúltalo desde ahí.')
         return redirect('tickets_seguimiento')
-    firma_ti_data = row[19]
-    if isinstance(firma_ti_data, str):
-        firma_ti_data = json_lib.loads(firma_ti_data)
-    firma_ti_trazos = firma_ti_data.get('firma', []) if isinstance(firma_ti_data, dict) else []
     formato = FORMATOS_REPORTE[clave]
     url_pdf = reverse(formato['ruta_pdf'], args=[id_ticket])
     if atencion is not None:
@@ -2324,6 +2562,7 @@ def _reporte_ticket(request, id_ticket, clave):
         'lugar_actividad': row[0],
         'fecha_cierre': row[1],
         'tipo_ticket': row[2],
+        'categoria_nombre': _nombre_categoria(row[24]),
         'nombre_equipo': row[3],
         'diagnostico': row[4],
         'solucion': row[5],
@@ -2334,8 +2573,8 @@ def _reporte_ticket(request, id_ticket, clave):
         'tiene_imagen_4': bool(row[10]),
         'cantidad_imagenes': sum(bool(row[i]) for i in (7, 8, 9, 10)),
         'descripcion_trabajo': row[12],
-        'creador_nombre': ' '.join(p for p in row[13:16] if p),
-        'firma_ti_json': json_lib.dumps(firma_ti_trazos),
+        'resguardante_nombre': resguardante or creador,
+        **firmas,
         'tecnico_nombre': ' '.join(p for p in row[16:19] if p),
         'es_ti': request.session.get('usuario_rol_id') == 'ti1',
         'numero_atencion': row[21] or 1,
@@ -2522,26 +2761,23 @@ def reporte_mantenimiento_independiente(request, id_mantenimiento):
             SELECT m.fk_equipo, m.fk_nombre_equipo, m.lugar_actividad, m.descripcion, m.observaciones,
                    m.hallazgo_pieza_pendiente, m.estatus_firmas, m.fecha_creacion, m.fecha_cierre,
                    m.firma_ti, ti.nombre, ti.apellido_paterno, ti.apellido_materno,
-                   e.usuario_asignado, m.diagnostico, m.solucion
+                   m.firma_usuario, m.diagnostico, m.solucion
             FROM atencion_mantenimiento_independiente m
             LEFT JOIN usuarios ti ON ti.id_usuario = m.fk_usuario_ti
-            LEFT JOIN cat_equipos e ON e.id_equipo = m.fk_equipo
             WHERE m.id_mantenimiento = %s
         """, [id_mantenimiento])
         row = cursor.fetchone()
         evidencias = _urls_evidencia(
             cursor, 'atencion_mantenimiento_independiente', 'id_mantenimiento',
             id_mantenimiento, 'mantenimiento_imagen') if row else []
+        resguardante = _nombre_resguardante(cursor, row[0]) if row else ''
+        firmas = _ctx_firmas(cursor, row[9], row[13], resguardante) if row else {}
     if not row:
         messages.error(request, 'Registro no encontrado.')
         return redirect('dashboard')
     if not _puede_ver_servicio_independiente(request, row[0]):
         messages.error(request, 'No tienes permiso para ver este reporte.')
         return redirect('dashboard')
-    firma_ti_data = row[9]
-    if isinstance(firma_ti_data, str):
-        firma_ti_data = json_lib.loads(firma_ti_data)
-    firma_trazos = firma_ti_data.get('firma', []) if isinstance(firma_ti_data, dict) else []
     ctx = {
         'id_ticket': id_mantenimiento,
         'nombre_equipo': row[1],
@@ -2552,8 +2788,8 @@ def reporte_mantenimiento_independiente(request, id_mantenimiento):
         'observacion': row[4],
         'hallazgo': row[5],
         'fecha_cierre': row[8] or row[7],
-        'creador_nombre': row[13] or '—',
-        'firma_ti_json': json_lib.dumps(firma_trazos),
+        'resguardante_nombre': resguardante or '—',
+        **firmas,
         'tecnico_nombre': ' '.join(p for p in row[10:13] if p),
         'niveles': _niveles_sesion(request),
         'evidencias': evidencias,
@@ -3062,10 +3298,17 @@ def _anular_no_aplicables(datos):
     return datos
 
 
+def _nombre_equipo(request):
+    """Prefijo de la lista cerrada y de 1 a 3 dígitos. Lo que no cumple queda
+    vacío y se reporta como faltante, en vez de recortarse a otro nombre."""
+    nombre = _texto(request, 'nombre_equipo', 30).upper()
+    return nombre if NOMBRE_EQUIPO_VALIDO.fullmatch(nombre) else ''
+
+
 def _campos_equipo(request):
     bateria = request.POST.get('bateria_integrada', '')
     return _anular_no_aplicables({
-        'nombre_equipo':         _texto(request, 'nombre_equipo', 10),
+        'nombre_equipo':         _nombre_equipo(request),
         'tipo_equipo':           _opcion(request.POST.get('tipo_equipo'), TIPOS_EQUIPO),
         'marca':                 _texto(request, 'marca', 100) or None,
         'modelo':                _texto(request, 'modelo', 200) or None,
@@ -3205,6 +3448,7 @@ def equipos_lista(request):
         'stats': stats,
         'equipos': equipos,
         'usuarios': usuarios,
+        'prefijos_equipo': PREFIJOS_EQUIPO,
     })
 
 

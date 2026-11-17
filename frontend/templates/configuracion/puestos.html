@@ -92,21 +92,23 @@
     <div class="modal-body">
       <form id="formPuesto" method="POST" action="{% url 'puesto_guardar' %}" data-crear-url="{% url 'puesto_guardar' %}">
         {% csrf_token %}
-        <div class="m-field">
-          <label>Nombre del Puesto <span class="req">*</span></label>
-          <input type="text" name="nombre_puesto" id="fNombrePuesto" placeholder="AUXILIAR DE TI" maxlength="100"
-                 oninput="this.value=this.value.toUpperCase()">
-        </div>
-        <div class="m-field" id="campoEstatusPuesto" style="display:none">
-          <label>Estatus <span class="req">*</span></label>
-          <div class="csel" id="cselPuestoEst">
-            <div class="csel-trigger" onclick="toggleCsel('cselPuestoEst')">
-              <span class="csel-val csel-placeholder">— Selecciona —</span><span class="csel-arrow"></span>
-            </div>
-            <input type="hidden" name="estatus" id="fEstPuesto">
-            <div class="csel-dropdown">
-              <div class="csel-option" data-val="ACT" onclick="setCsel('cselPuestoEst','ACT')">ACTIVO</div>
-              <div class="csel-option" data-val="INA" onclick="setCsel('cselPuestoEst','INA')">INACTIVO</div>
+        <div class="m-grid">
+          <div class="m-field">
+            <label>Nombre del Puesto <span class="req">*</span></label>
+            <input type="text" name="nombre_puesto" id="fNombrePuesto" placeholder="AUXILIAR DE TI" maxlength="100"
+                   oninput="this.value=this.value.toUpperCase()">
+          </div>
+          <div class="m-field" id="campoEstatusPuesto" style="display:none">
+            <label>Estatus <span class="req">*</span></label>
+            <div class="csel" id="cselPuestoEst">
+              <div class="csel-trigger" onclick="toggleCsel('cselPuestoEst')">
+                <span class="csel-val csel-placeholder">— Selecciona —</span><span class="csel-arrow"></span>
+              </div>
+              <input type="hidden" name="estatus" id="fEstPuesto">
+              <div class="csel-dropdown">
+                <div class="csel-option" data-val="ACT" onclick="setCsel('cselPuestoEst','ACT')">ACTIVO</div>
+                <div class="csel-option" data-val="INA" onclick="setCsel('cselPuestoEst','INA')">INACTIVO</div>
+              </div>
             </div>
           </div>
         </div>

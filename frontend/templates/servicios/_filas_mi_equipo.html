@@ -1,6 +1,6 @@
 {% for r in registros %}
 <tr>
-  <td data-l="Servicio">
+  <td class="cell-head" data-l="Servicio">
     {% if r.tipo == 'mantenimiento' %}<span class="tbadge tb-mant">Mantenimiento</span>
     {% elif r.tipo == 'respaldo' %}<span class="tbadge tb-resp">Respaldo</span>
     {% else %}<span class="tbadge tb-cp">Cambio de Pieza</span>{% endif %}
@@ -21,9 +21,9 @@
     {% if r.estatus == 'PTI' and r.firmable_aqui %}
     <button type="button" class="btn-atender" onclick="abrirFirma('{{ r.tipo }}','{{ r.id }}')">Firmar</button>
     {% elif r.estatus == 'PTI' and not r.firmable_aqui %}
-    <a href="{% url 'tickets_seguimiento' %}" class="btn-atender" style="opacity:.85">Ir al ticket</a>
+    <a href="{% url 'tickets_seguimiento' %}" class="btn-secondary btn-mini">Ir al ticket</a>
     {% elif r.tipo == 'mantenimiento' or r.estatus == 'FIN' %}
-    <button type="button" class="btn-atender" style="opacity:.75" onclick="abrirFirma('{{ r.tipo }}','{{ r.id }}',true)">Ver</button>
+    <button type="button" class="btn-secondary btn-mini" onclick="abrirFirma('{{ r.tipo }}','{{ r.id }}',true)">Ver</button>
     {% else %}<span class="txt-muted">—</span>{% endif %}
   </td>
 </tr>

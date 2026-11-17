@@ -216,3 +216,7 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Binario y certificados de Caddy
+caddy/caddy.exe
+caddy/datos/

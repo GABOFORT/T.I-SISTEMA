@@ -71,12 +71,8 @@
       <option value="FIN">Finalizado</option>
     </select>
   </div>
-  {% if niveles.crear and equipos %}
+  {% if niveles.crear %}
   <button class="btn-nuevo" onclick="abrirModalNuevo()">
-    <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
-  </button>
-  {% elif niveles.crear %}
-  <button type="button" class="btn-nuevo btn-bloqueado" data-tip="No tienes ningún equipo de cómputo asignado. Pide al área de T.I que registre tu equipo para poder levantar tickets.">
     <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
   </button>
   {% else %}
@@ -88,7 +84,7 @@
 
 <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
-    <table>
+    <table class="tabla-tickets">
       <caption class="sr-only">Listado de tickets levantados</caption>
       <thead>
         <tr>
@@ -149,20 +145,27 @@
                 </div>
                 <div class="csel-dropdown">
                   <div class="csel-option placeholder-opt" data-value="">— Selecciona —</div>
-                  <div class="csel-option" data-value="T.I">T.I</div>
-                  <div class="csel-option" data-value="SUPERVISORES">SUPERVISORES</div>
-                  <div class="csel-option" data-value="MECANICOS">MECANICOS</div>
-                  <div class="csel-option" data-value="S.S.P.A">S.S.P.A</div>
-                  <div class="csel-option" data-value="CALIDAD">CALIDAD</div>
-                  <div class="csel-option" data-value="PROGRAMACION">PROGRAMACION</div>
-                  <div class="csel-option" data-value="TELEMETRIA">TELEMETRIA</div>
-                  <div class="csel-option" data-value="COORDINACION">COORDINACION</div>
-                  <div class="csel-option" data-value="ELECTRICOS">ELECTRICOS</div>
-                  <div class="csel-option" data-value="ALMACEN">ALMACEN</div>
-                  <div class="csel-option" data-value="MONITOREO">MONITOREO</div>
                   <div class="csel-option" data-value="ADMINISTRACION">ADMINISTRACION</div>
-                  <div class="csel-option" data-value="OBRA MECANICA">OBRA MECANICA</div>
+                  <div class="csel-option" data-value="ALMACEN">ALMACEN</div>
+                  <div class="csel-option" data-value="COMPRAS">COMPRAS</div>
                   <div class="csel-option" data-value="CONTABILIDAD">CONTABILIDAD</div>
+                  <div class="csel-option" data-value="CONTRALORIA">CONTRALORIA</div>
+                  <div class="csel-option" data-value="CONTROL Y CALIDAD">CONTROL Y CALIDAD</div>
+                  <div class="csel-option" data-value="ELECTRICO">ELECTRICO</div>
+                  <div class="csel-option" data-value="ESTIMACIONES">ESTIMACIONES</div>
+                  <div class="csel-option" data-value="GERENCIA">GERENCIA</div>
+                  <div class="csel-option" data-value="INSTALACIONES SUPERFICIALES">INSTALACIONES SUPERFICIALES</div>
+                  <div class="csel-option" data-value="JURIDICO">JURIDICO</div>
+                  <div class="csel-option" data-value="MECANICO">MECANICO</div>
+                  <div class="csel-option" data-value="MONITOREO">MONITOREO</div>
+                  <div class="csel-option" data-value="OBRA MECANICA">OBRA MECANICA</div>
+                  <div class="csel-option" data-value="OPERACIONES">OPERACIONES</div>
+                  <div class="csel-option" data-value="PROGRAMACION">PROGRAMACION</div>
+                  <div class="csel-option" data-value="RECURSOS HUMANOS">RECURSOS HUMANOS</div>
+                  <div class="csel-option" data-value="S.S.P.A">S.S.P.A</div>
+                  <div class="csel-option" data-value="SUPERVISION DE CONTRATO">SUPERVISION DE CONTRATO</div>
+                  <div class="csel-option" data-value="T.I">T.I</div>
+                  <div class="csel-option" data-value="TELEMETRIA">TELEMETRIA</div>
                 </div>
                 <input type="hidden" name="id_area" id="fArea">
               </div>
@@ -184,11 +187,35 @@
           </div>
         </div>
         <div class="m-section">
-          <div class="m-section-title">Equipo de Cómputo</div>
+          <div class="m-section-title">Tipo de Falla</div>
           <div class="m-grid">
             <div class="m-field campo-ancho">
-              <label>Equipo <span class="req">*</span></label>
-              <div class="csel" id="cselEquipo">
+              <label>¿Qué tipo de falla es? <span class="req">*</span></label>
+              <div class="csel" id="cselCategoria">
+                <div class="csel-trigger" onclick="toggleCsel('cselCategoria')">
+                  <span class="csel-val csel-placeholder">— Selecciona el tipo de falla —</span>
+                  <span class="csel-arrow"></span>
+                </div>
+                <div class="csel-dropdown">
+                  <div class="csel-option placeholder-opt" data-value="">— Selecciona el tipo de falla —</div>
+                  {% for c in categorias %}
+                  {% if c.equipo != 'propio' or equipos %}
+                  <div class="csel-option" data-value="{{ c.clave }}" data-equipo="{{ c.equipo|default:'' }}" data-ayuda="{{ c.ayuda }}">{{ c.nombre }}</div>
+                  {% endif %}
+                  {% endfor %}
+                </div>
+                <input type="hidden" name="categoria" id="fCategoria">
+              </div>
+              <div class="campo-pie"><span id="ayudaCategoria"></span></div>
+            </div>
+          </div>
+        </div>
+        <div class="m-section" id="seccionEquipo" hidden>
+          <div class="m-section-title">Equipo con la Falla</div>
+          <div class="m-grid">
+            <div class="m-field campo-ancho" id="campoEquipoPropio" hidden>
+              <label>Equipo de cómputo <span class="req">*</span></label>
+              <div class="csel" id="cselEquipo" data-obligatorio="1">
                 <div class="csel-trigger" onclick="toggleCsel('cselEquipo')">
                   <span class="csel-val csel-placeholder">— Selecciona un equipo —</span>
                   <span class="csel-arrow"></span>
@@ -199,9 +226,29 @@
                   <div class="csel-option" data-value="{{ e.id_equipo }}" data-nombre="{{ e.nombre_equipo }}">{{ e.nombre_equipo }}</div>
                   {% endfor %}
                 </div>
-                <input type="hidden" name="fk_equipo" id="fEquipo">
-                <input type="hidden" name="fk_nombre_equipo" id="fNombreEquipo">
+                <input type="hidden" name="fk_equipo" id="fEquipo" disabled>
+                <input type="hidden" name="fk_nombre_equipo" id="fNombreEquipo" disabled>
               </div>
+            </div>
+            <div class="m-field campo-ancho" id="campoImpresora" hidden>
+              <label>Impresora {% if impresoras %}<span class="req">*</span>{% endif %}</label>
+              <div class="csel" id="cselImpresora" data-obligatorio="{{ impresoras|yesno:'1,0' }}" {% if not impresoras %}hidden{% endif %}>
+                <div class="csel-trigger" onclick="toggleCsel('cselImpresora')">
+                  <span class="csel-val csel-placeholder">— Selecciona una impresora —</span>
+                  <span class="csel-arrow"></span>
+                </div>
+                <div class="csel-dropdown">
+                  <div class="csel-option placeholder-opt" data-value="" data-nombre="">— Selecciona una impresora —</div>
+                  {% for i in impresoras %}
+                  <div class="csel-option" data-value="{{ i.id_equipo }}" data-nombre="{{ i.nombre_equipo }}">{{ i.nombre_equipo }}</div>
+                  {% endfor %}
+                </div>
+                <input type="hidden" name="fk_equipo" id="fImpresora" disabled>
+                <input type="hidden" name="fk_nombre_equipo" id="fNombreImpresora" disabled>
+              </div>
+              {% if not impresoras %}
+              <div class="campo-pie"><span>Aún no hay impresoras registradas: indica en la descripción cuál es y dónde está.</span></div>
+              {% endif %}
             </div>
           </div>
         </div>
@@ -364,11 +411,47 @@
 
   const CSEL_FIJABLES = ['cselArea','cselDirigido','cselEquipo'];
   CSEL_FIJABLES.forEach(id=>initCsel(id));
-  function resetCselEquipo(){
-    resetCsel('cselEquipo','— Selecciona un equipo —');
+  initCsel('cselImpresora');
+  initCsel('cselCategoria', aplicarCategoria);
+
+  const CAMPOS_EQUIPO = {
+    propio:    {campo: 'campoEquipoPropio', csel: 'cselEquipo',    etiqueta: 'Equipo de cómputo', vacio: '— Selecciona un equipo —'},
+    impresora: {campo: 'campoImpresora',    csel: 'cselImpresora', etiqueta: 'Impresora',         vacio: '— Selecciona una impresora —'},
+  };
+  function campoEquipoActivo(){
+    return Object.values(CAMPOS_EQUIPO).find(c=>!document.getElementById(c.campo).hidden);
   }
   function equiposPropios(){
     return document.querySelectorAll('#cselEquipo .csel-option:not(.placeholder-opt)');
+  }
+  function opcionCategoria(clave){
+    return clave ? document.querySelector(`#cselCategoria .csel-option[data-value="${clave}"]`) : null;
+  }
+  function aplicarCategoria(clave){
+    const opcion = opcionCategoria(clave);
+    const tipoEquipo = opcion ? opcion.dataset.equipo : '';
+    document.getElementById('ayudaCategoria').textContent = opcion ? opcion.dataset.ayuda : '';
+    document.getElementById('seccionEquipo').hidden = !tipoEquipo;
+    Object.entries(CAMPOS_EQUIPO).forEach(([tipo, c])=>{
+      const activo = tipo === tipoEquipo;
+      document.getElementById(c.campo).hidden = !activo;
+      document.querySelectorAll(`#${c.csel} input[type=hidden]`).forEach(i=>{ i.disabled = !activo; });
+      if(!activo) resetCsel(c.csel, c.vacio);
+    });
+    const propios = equiposPropios();
+    if(tipoEquipo === 'propio' && propios.length === 1 && !document.getElementById('fEquipo').value){
+      setCsel('cselEquipo', propios[0].dataset.value);
+    }
+  }
+  function fijarEquipo(cselId, idEquipo, nombre){
+    const csel = document.getElementById(cselId);
+    const [oculto, ocultoNombre] = csel.querySelectorAll('input[type=hidden]');
+    const valEl = csel.querySelector('.csel-val');
+    valEl.textContent = nombre || idEquipo;
+    valEl.classList.remove('csel-placeholder');
+    oculto.value = idEquipo;
+    ocultoNombre.value = nombre || '';
+    csel.querySelectorAll('.csel-option').forEach(o=>o.classList.toggle('selected', o.dataset.value === idEquipo));
   }
   function aplicarBloqueos(){
     document.getElementById('cselArea').classList
@@ -405,8 +488,6 @@
     cerrarModal();
     if(USUARIO_AREA) setCsel('cselArea', USUARIO_AREA);
     setCsel('cselDirigido', 'T.I');
-    const propios = equiposPropios();
-    if(propios.length === 1) setCsel('cselEquipo', propios[0].dataset.value);
     aplicarBloqueos();
     abrirModal();
   }
@@ -422,8 +503,9 @@
     limpiarErrores();
     form.reset();
     ['cselArea','cselDirigido'].forEach(id=>resetCsel(id));
+    resetCsel('cselCategoria', '— Selecciona el tipo de falla —');
     CSEL_FIJABLES.forEach(id=>document.getElementById(id).classList.remove('locked'));
-    resetCselEquipo();
+    aplicarCategoria('');
     limpiarTodasFotos();
   }
   /* Escape, clic fuera, foco y bloqueo del fondo los gestiona app.js
@@ -480,13 +562,10 @@
     }
     setCselSeguro('cselArea',     d.area);
     setCselSeguro('cselDirigido', d.dirigido_personal);
-    if(d.fk_equipo){
-      const csel = document.getElementById('cselEquipo');
-      csel.querySelector('.csel-val').textContent = d.fk_nombre_equipo || d.fk_equipo;
-      csel.querySelector('.csel-val').classList.remove('csel-placeholder');
-      document.getElementById('fEquipo').value       = d.fk_equipo;
-      document.getElementById('fNombreEquipo').value = d.fk_nombre_equipo;
-    }
+    setCselSeguro('cselCategoria', d.categoria);
+    aplicarCategoria(d.categoria);
+    const campoEquipo = CAMPOS_EQUIPO[opcionCategoria(d.categoria)?.dataset.equipo];
+    if(campoEquipo && d.fk_equipo) fijarEquipo(campoEquipo.csel, d.fk_equipo, d.fk_nombre_equipo);
     aplicarBloqueos();
     [1,2,3,4].forEach(n=>{
       if(d[`tiene_foto${n}`]){
@@ -526,7 +605,14 @@
     if(!document.getElementById('fTitulo').value.trim())      marcarError('fTitulo','Título',errores);
     if(!document.getElementById('fArea').value)               marcarCselError('cselArea','Área',errores);
     if(!document.getElementById('fDirigido').value)           marcarCselError('cselDirigido','Dirigido a',errores);
-    if(!document.getElementById('fEquipo').value)             marcarCselError('cselEquipo','Equipo de Cómputo',errores);
+    if(!document.getElementById('fCategoria').value)          marcarCselError('cselCategoria','Tipo de falla',errores);
+    const campoEquipo = campoEquipoActivo();
+    if(campoEquipo){
+      const csel = document.getElementById(campoEquipo.csel);
+      if(csel.dataset.obligatorio === '1' && !csel.querySelector('input[type=hidden]').value){
+        marcarCselError(campoEquipo.csel, campoEquipo.etiqueta, errores);
+      }
+    }
     if(!document.getElementById('fDescripcion').value.trim()) marcarError('fDescripcion','Descripción',errores);
     if(errores.length > 0){
       const lista = document.getElementById('valList');

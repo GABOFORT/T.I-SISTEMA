@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=27">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=49">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -70,7 +70,7 @@
 
 <a class="skip-link" href="#contenido">Saltar al contenido</a>
 
-{% with ruta=request.resolver_match.url_name rol=request.session.usuario_rol_id recurso=request.resolver_match.kwargs.recurso %}
+{% with ruta=request.resolver_match.url_name recurso=request.resolver_match.kwargs.recurso %}
 <div class="app-layout">
   <div class="sidebar-overlay" aria-hidden="true"></div>
 
@@ -84,7 +84,7 @@
     </div>
 
     <nav class="sidebar-nav" aria-label="Navegación principal">
-      {% if rol == 'ti1' %}
+      {% if rol_id == 'ti1' %}
         <div class="nav-section-title">General</div>
         <a href="{% url 'dashboard' %}" class="nav-item{% if ruta == 'dashboard' %} active{% endif %}" data-label="Inicio">
           <span class="n-icon"><svg class="icon" aria-hidden="true"><use href="#ic-dashboard"/></svg></span><span>Inicio</span>

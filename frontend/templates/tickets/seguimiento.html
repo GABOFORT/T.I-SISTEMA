@@ -63,20 +63,34 @@
           </div>
           <select class="tk-select" id="filterArea">
             <option value="">Todas las áreas</option>
-            <option value="T.I">T.I</option>
-            <option value="SUPERVISORES">SUPERVISORES</option>
-            <option value="MECANICOS">MECANICOS</option>
-            <option value="S.S.P.A">S.S.P.A</option>
-            <option value="CALIDAD">CALIDAD</option>
-            <option value="PROGRAMACION">PROGRAMACION</option>
-            <option value="TELEMETRIA">TELEMETRIA</option>
-            <option value="COORDINACION">COORDINACION</option>
-            <option value="ELECTRICOS">ELECTRICOS</option>
-            <option value="ALMACEN">ALMACEN</option>
-            <option value="MONITOREO">MONITOREO</option>
             <option value="ADMINISTRACION">ADMINISTRACION</option>
-            <option value="OBRA MECANICA">OBRA MECANICA</option>
+            <option value="ALMACEN">ALMACEN</option>
+            <option value="COMPRAS">COMPRAS</option>
             <option value="CONTABILIDAD">CONTABILIDAD</option>
+            <option value="CONTRALORIA">CONTRALORIA</option>
+            <option value="CONTROL Y CALIDAD">CONTROL Y CALIDAD</option>
+            <option value="ELECTRICO">ELECTRICO</option>
+            <option value="ESTIMACIONES">ESTIMACIONES</option>
+            <option value="GERENCIA">GERENCIA</option>
+            <option value="INSTALACIONES SUPERFICIALES">INSTALACIONES SUPERFICIALES</option>
+            <option value="JURIDICO">JURIDICO</option>
+            <option value="MECANICO">MECANICO</option>
+            <option value="MONITOREO">MONITOREO</option>
+            <option value="OBRA MECANICA">OBRA MECANICA</option>
+            <option value="OPERACIONES">OPERACIONES</option>
+            <option value="PROGRAMACION">PROGRAMACION</option>
+            <option value="RECURSOS HUMANOS">RECURSOS HUMANOS</option>
+            <option value="S.S.P.A">S.S.P.A</option>
+            <option value="SUPERVISION DE CONTRATO">SUPERVISION DE CONTRATO</option>
+            <option value="T.I">T.I</option>
+            <option value="TELEMETRIA">TELEMETRIA</option>
+          </select>
+          <label class="sr-only" for="filterCategoria">Filtrar por tipo de falla</label>
+          <select class="tk-select" id="filterCategoria">
+            <option value="">Todos los tipos de falla</option>
+            {% for c in categorias %}
+            <option value="{{ c.clave }}">{{ c.nombre }}</option>
+            {% endfor %}
           </select>
           <form method="get" class="tk-rango" id="formRango">
             <label class="sr-only" for="fDesde">Desde</label>
@@ -99,7 +113,7 @@
       </div>
       <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
-    <table>
+    <table class="tabla-tickets">
           <caption class="sr-only">Tickets enviados al área de T.I</caption>
           <thead>
             <tr>
@@ -139,6 +153,7 @@
       <div class="info-card">
         <div class="info-item"><span class="lbl">Ticket</span><span class="val" id="infoTicket">—</span></div>
         <div class="info-item"><span class="lbl">Creado por</span><span class="val" id="infoCreador">—</span></div>
+        <div class="info-item"><span class="lbl">Tipo de falla</span><span class="val" id="infoCategoria">—</span></div>
         <div class="info-item"><span class="lbl">Equipo</span><span class="val" id="infoEquipo">—</span></div>
         <div class="info-item full"><span class="lbl">Problema reportado</span><span class="val" id="infoProblema">—</span></div>
       </div>
@@ -205,12 +220,12 @@
         </div>
 
         <div class="m-par">
-        <div class="m-section">
+        <div class="m-section" id="seccionServicios">
           <div class="m-section-title">Servicios Adicionales Realizados</div>
           <div class="servicios-check-row">
-            <label class="chk-servicio"><input type="checkbox" id="chkMantenimiento"> Mantenimiento</label>
-            <label class="chk-servicio"><input type="checkbox" id="chkRespaldo"> Respaldo</label>
-            <label class="chk-servicio"><input type="checkbox" id="chkCambioPieza"> Cambio de Pieza</label>
+            <label class="chk-servicio"><input type="checkbox" id="chkMantenimiento" data-servicio="es_mantenimiento"> Mantenimiento</label>
+            <label class="chk-servicio"><input type="checkbox" id="chkRespaldo" data-servicio="es_respaldo"> Respaldo</label>
+            <label class="chk-servicio"><input type="checkbox" id="chkCambioPieza" data-servicio="es_cambio_pieza"> Cambio de Pieza</label>
           </div>
           <div class="fc-hint" style="margin-top:8px">Marca los servicios que también se realizaron en este equipo. Los detalles de cada uno se completan después en su propio acceso (Mantenimientos / Respaldos / Cambios de Pieza).</div>
         </div>
@@ -277,6 +292,66 @@
   <button class="lb-close" onclick="cerrarLb()" aria-label="Cerrar la imagen" title="Cerrar la imagen"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>
   <img id="lbImg" src="" alt="">
 </div>
+{% if rol_id == 'ti1' %}
+<div class="modal-overlay" id="modalDetalle" onclick="cerrarFueraDetalle(event)">
+  <div class="modal modal-lg modal-ver">
+    <div class="modal-header">
+      <h2>Detalle del ticket <span class="folio" id="detFolio"></span></h2>
+      <button class="modal-close" onclick="cerrarModalDetalle()" aria-label="Cerrar" title="Cerrar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg></button>
+    </div>
+    <div class="modal-body">
+      <div class="info-card">
+        <div class="info-item"><span class="lbl">Estatus</span><span class="val" data-ticket="estatus">—</span></div>
+        <div class="info-item"><span class="lbl">Creado por</span><span class="val" data-ticket="creador">—</span></div>
+        <div class="info-item"><span class="lbl">Área</span><span class="val" data-ticket="area">—</span></div>
+        <div class="info-item"><span class="lbl">Tipo de falla</span><span class="val" data-ticket="categoria">—</span></div>
+        <div class="info-item"><span class="lbl">Equipo</span><span class="val" data-ticket="equipo">—</span></div>
+        <div class="info-item"><span class="lbl">Creado</span><span class="val" data-ticket="fecha_creacion">—</span></div>
+        <div class="info-item"><span class="lbl">Enviado a T.I</span><span class="val" data-ticket="fecha_envio">—</span></div>
+        <div class="info-item full"><span class="lbl">Problema reportado</span><span class="val" data-ticket="problema">—</span></div>
+        <div class="info-item full"><span class="lbl">Observaciones del usuario</span><span class="val" data-ticket="observacion">—</span></div>
+        <div class="info-item full" id="detCancelacion" hidden><span class="lbl">Cancelación</span><span class="val" data-ticket="cancelacion">—</span></div>
+      </div>
+
+      <div class="m-section" id="detFotosSeccion">
+        <div class="m-section-title">Fotos del usuario</div>
+        <div class="fotos-panel-grid" id="detFotos"></div>
+      </div>
+
+      <div class="m-section" id="detSinAtencion" hidden>
+        <p class="fc-hint">Este ticket todavía no tiene una atención registrada por T.I.</p>
+      </div>
+
+      <div id="detAtencion" hidden>
+        <div class="m-section">
+          <div class="m-section-title">Atención de T.I <span id="detNumAtencion"></span></div>
+          <div class="m-grid">
+            <div class="m-field"><label>Técnico</label><div class="info-readonly" data-atencion="tecnico">—</div></div>
+            <div class="m-field"><label>Tipo de Ticket</label><div class="info-readonly" data-atencion="tipo_ticket">—</div></div>
+            <div class="m-field"><label>Lugar de Actividad</label><div class="info-readonly" data-atencion="lugar_actividad">—</div></div>
+            <div class="m-field"><label>Servicios realizados</label><div class="info-readonly" data-atencion="servicios">—</div></div>
+            <div class="m-field"><label>Inicio de la atención</label><div class="info-readonly" data-atencion="fecha_inicio">—</div></div>
+            <div class="m-field"><label>Cierre de la atención</label><div class="info-readonly" data-atencion="fecha_cierre">—</div></div>
+            <div class="m-field"><label>Firma de T.I</label><div class="info-readonly" data-atencion="firmo_ti">—</div></div>
+            <div class="m-field"><label>Firma del usuario</label><div class="info-readonly" data-atencion="firmo_usuario">—</div></div>
+            <div class="m-field campo-ancho"><label>Diagnóstico</label><div class="info-readonly" data-atencion="diagnostico">—</div></div>
+            <div class="m-field campo-ancho"><label>Solución</label><div class="info-readonly" data-atencion="solucion">—</div></div>
+            <div class="m-field campo-ancho"><label>Observación</label><div class="info-readonly" data-atencion="observacion">—</div></div>
+            <div class="m-field campo-ancho" id="detReapertura" hidden><label>Motivo de reapertura</label><div class="info-readonly" data-atencion="motivo_reapertura">—</div></div>
+          </div>
+        </div>
+        <div class="m-section" id="detEvidenciasSeccion">
+          <div class="m-section-title">Evidencia fotográfica de T.I</div>
+          <div class="fotos-panel-grid" id="detEvidencias"></div>
+        </div>
+      </div>
+    </div>
+    <div class="modal-footer">
+      <button class="btn-cancel" onclick="cerrarModalDetalle()">Cerrar</button>
+    </div>
+  </div>
+</div>
+{% endif %}
 {% if rol_id != 'ti1' %}
 <div class="modal-overlay" id="modalOverlayFirma" onclick="cerrarFueraFirma(event)">
   <div class="modal modal-lg">
@@ -288,6 +363,7 @@
       <form id="firmaUsuarioForm">{% csrf_token %}</form>
       <div class="info-card">
         <div class="info-item"><span class="lbl">Ticket</span><span class="val" id="infoTicketU">—</span></div>
+        <div class="info-item"><span class="lbl">Tipo de falla</span><span class="val" id="infoCategoriaU">—</span></div>
         <div class="info-item"><span class="lbl">Equipo</span><span class="val" id="infoEquipoU">—</span></div>
         <div class="info-item full"><span class="lbl">Problema reportado</span><span class="val" id="infoProblemaU">—</span></div>
       </div>
@@ -320,7 +396,7 @@
         <div class="val-alert-title"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-alert"/></svg></div>
         <ul id="valListU"></ul>
       </div>
-         a desplazar todo el modal para llegar al recuadro de firma. #}
+      
       <div class="m-par">
         <div class="m-section" id="fotosViewU">
           <div class="m-section-title">Evidencia Fotográfica</div>
@@ -518,19 +594,22 @@
 <script>
   const ROL_ID = "{{ rol_id|escapejs }}";
   const searchInput   = document.getElementById('searchInput');
-  const filterArea    = document.getElementById('filterArea');
-  const filterEstatus = document.getElementById('filterEstatus');
+  const filterArea      = document.getElementById('filterArea');
+  const filterCategoria = document.getElementById('filterCategoria');
+  const filterEstatus   = document.getElementById('filterEstatus');
   function filtrarTabla(){
-    const q       = searchInput.value.toLowerCase().trim();
-    const area    = filterArea.value;
-    const estatus = filterEstatus.value;
-    const rows    = document.querySelectorAll('#ticketsTbody tr[data-estatus]');
-    let visible   = 0;
+    const q         = searchInput.value.toLowerCase().trim();
+    const area      = filterArea.value;
+    const categoria = filterCategoria.value;
+    const estatus   = filterEstatus.value;
+    const rows      = document.querySelectorAll('#ticketsTbody tr[data-estatus]');
+    let visible     = 0;
     rows.forEach(row=>{
       const matchQ = !q || row.textContent.toLowerCase().includes(q);
-      const matchA = !area    || row.dataset.area    === area;
-      const matchE = !estatus || row.dataset.estatus === estatus;
-      const show   = matchQ && matchA && matchE;
+      const matchA = !area      || row.dataset.area      === area;
+      const matchC = !categoria || row.dataset.categoria === categoria;
+      const matchE = !estatus   || row.dataset.estatus   === estatus;
+      const show   = matchQ && matchA && matchC && matchE;
       row.style.display = show ? '' : 'none';
       if(show) visible++;
     });
@@ -538,6 +617,7 @@
   }
   searchInput.addEventListener('input', filtrarTabla);
   filterArea.addEventListener('change', filtrarTabla);
+  filterCategoria.addEventListener('change', filtrarTabla);
   filterEstatus.addEventListener('change', filtrarTabla);
   autoActualizar({
     url: "{% url 'tickets_seguimiento_actualizacion' %}",
@@ -551,10 +631,14 @@
 
   ['cselTipoTicket','cselLugarActividad'].forEach(initCsel);
 
-  function limpiarServicios(){
-    ['chkMantenimiento','chkRespaldo','chkCambioPieza'].forEach(id=>{
-      document.getElementById(id).checked = false;
+  function aplicarServiciosPermitidos(permitidos){
+    const checks = document.querySelectorAll('#seccionServicios input[data-servicio]');
+    checks.forEach(chk=>{
+      const permitido = permitidos.includes(chk.dataset.servicio);
+      chk.closest('label').hidden = !permitido;
+      if(!permitido) chk.checked = false;
     });
+    document.getElementById('seccionServicios').hidden = permitidos.length === 0;
   }
 
 
@@ -587,7 +671,7 @@
     limpiarErroresAtencion();
     limpiarImgs();
     limpiarFirma();
-    limpiarServicios();
+    aplicarServiciosPermitidos([]);
     document.getElementById('fDiagnostico').value = '';
     document.getElementById('fSolucion').value = '';
     document.getElementById('fObservacion').value = '';
@@ -595,6 +679,7 @@
     resetCsel('cselLugarActividad');
     document.getElementById('infoTicket').textContent = `#${atencionTicketId}`;
     document.getElementById('infoCreador').textContent = '—';
+    document.getElementById('infoCategoria').textContent = '—';
     document.getElementById('infoEquipo').textContent = '—';
     document.getElementById('infoProblema').textContent = '—';
     fetch(`/tickets/atencion/datos/${atencionTicketId}/`)
@@ -606,8 +691,9 @@
         document.getElementById('fObservacion').value  = d.observacion;
         if(d.tipo_ticket)     setCsel('cselTipoTicket', d.tipo_ticket);
         if(d.lugar_actividad) setCsel('cselLugarActividad', d.lugar_actividad);
-        document.getElementById('infoCreador').textContent = d.ticket_creador || '—';
-        document.getElementById('infoEquipo').textContent  = d.ticket_equipo || '—';
+        document.getElementById('infoCreador').textContent   = d.ticket_creador || '—';
+        document.getElementById('infoCategoria').textContent = d.ticket_categoria || '—';
+        document.getElementById('infoEquipo').textContent    = d.ticket_equipo || '—';
         document.getElementById('infoProblema').textContent = `${d.ticket_titulo || ''} — ${d.ticket_descripcion || ''}`;
         [1,2,3,4].forEach(n=>{
           if(d['tiene_imagen_'+n]){
@@ -621,6 +707,7 @@
         document.getElementById('chkMantenimiento').checked = !!d.es_mantenimiento;
         document.getElementById('chkRespaldo').checked      = !!d.es_respaldo;
         document.getElementById('chkCambioPieza').checked   = !!d.es_cambio_pieza;
+        aplicarServiciosPermitidos(d.servicios_permitidos || []);
       }).catch(()=>{
         mostrarToast('No se pudo cargar la información del ticket. Revisa tu conexión e inténtalo de nuevo.', 'err');
       });
@@ -688,6 +775,67 @@
       mostrarToast('No se pudo guardar el diagnóstico. Revisa tu conexión e inténtalo de nuevo.', 'err');
     }
   }
+
+  const ESTATUS_TICKET = {PEN: 'Pendiente', PRO: 'En proceso', FIN: 'Finalizado', CAN: 'Cancelado'};
+
+  function pintarCampos(selector, atributo, valores){
+    document.querySelectorAll(selector).forEach(el=>{
+      const valor = valores[el.dataset[atributo]];
+      el.textContent = (valor === undefined || valor === null || valor === '') ? '—' : valor;
+    });
+  }
+  function pintarFotos(idSeccion, idGrid, urls){
+    const grid = document.getElementById(idGrid);
+    grid.replaceChildren(...urls.map((url, i)=>{
+      const celda = document.createElement('div');
+      celda.className = 'foto-big-cell loaded';
+      const img = document.createElement('img');
+      img.src = url;
+      img.alt = `Foto ${i + 1}`;
+      img.style.display = 'block';
+      img.onclick = ()=>abrirLb(url);
+      celda.appendChild(img);
+      return celda;
+    }));
+    document.getElementById(idSeccion).hidden = urls.length === 0;
+  }
+  function pintarDetalle(d){
+    document.getElementById('detFolio').textContent = `#${d.id_ticket}`;
+    const cancelacion = d.motivo_cancelacion
+      ? [d.motivo_cancelacion, d.cancelo && `por ${d.cancelo}`, d.fecha_cancelacion].filter(Boolean).join(' · ')
+      : '';
+    pintarCampos('#modalDetalle [data-ticket]', 'ticket', {
+      ...d,
+      estatus: ESTATUS_TICKET[d.estatus] || d.estatus,
+      problema: [d.titulo, d.descripcion].filter(Boolean).join(' — '),
+      cancelacion,
+    });
+    document.getElementById('detCancelacion').hidden = !cancelacion;
+    pintarFotos('detFotosSeccion', 'detFotos', d.fotos);
+
+    const a = d.atencion;
+    document.getElementById('detSinAtencion').hidden = !!a;
+    document.getElementById('detAtencion').hidden = !a;
+    if(!a) return;
+    document.getElementById('detNumAtencion').textContent = a.numero > 1 ? `(atención ${a.numero})` : '';
+    pintarCampos('#detAtencion [data-atencion]', 'atencion', {
+      ...a,
+      servicios: a.servicios.join(', ') || 'Ninguno',
+      firmo_ti: a.firmo_ti ? 'Firmado' : 'Pendiente',
+      firmo_usuario: a.firmo_usuario ? 'Firmado' : 'Pendiente',
+    });
+    document.getElementById('detReapertura').hidden = !a.motivo_reapertura;
+    pintarFotos('detEvidenciasSeccion', 'detEvidencias', a.evidencias);
+  }
+  function abrirModalDetalle(btn){
+    const datos = fetch(`/tickets/detalle/${btn.dataset.id}/`, {headers: {'Accept': 'application/json'}})
+      .then(r=>{ if(!r.ok) throw new Error('detalle ' + r.status); return r.json(); });
+    abrirModalConDatos('modalDetalle', datos, pintarDetalle);
+  }
+  function cerrarModalDetalle(){
+    document.getElementById('modalDetalle').classList.remove('open');
+  }
+  function cerrarFueraDetalle(e){ if(e.target === document.getElementById('modalDetalle')) cerrarModalDetalle(); }
 
   function abrirModalAccion(idModal, idForm, ruta, boton, campoTitulo) {
     const modal = document.getElementById(idModal);
@@ -800,6 +948,7 @@
     document.getElementById('valAlertU').classList.remove('show');
     limpiarFirmaUsuario();
     document.getElementById('infoTicketU').textContent = `#${firmaTicketId}`;
+    document.getElementById('infoCategoriaU').textContent = '—';
     document.getElementById('infoEquipoU').textContent = '—';
     document.getElementById('infoProblemaU').textContent = '—';
     ['viewDiagnostico','viewSolucion','viewObservacion','viewTipoTicket','viewLugarActividad'].forEach(id=>{
@@ -813,7 +962,8 @@
       .then(r=> r.ok ? r.json() : null)
       .then(d=>{
         if(!d) return;
-        document.getElementById('infoEquipoU').textContent   = d.ticket_equipo || '—';
+        document.getElementById('infoCategoriaU').textContent = d.ticket_categoria || '—';
+        document.getElementById('infoEquipoU').textContent    = d.ticket_equipo || '—';
         document.getElementById('infoProblemaU').textContent = `${d.ticket_titulo || ''} — ${d.ticket_descripcion || ''}`;
         document.getElementById('viewDiagnostico').textContent    = d.diagnostico || '—';
         document.getElementById('viewSolucion').textContent       = d.solucion || '—';

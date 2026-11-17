@@ -103,8 +103,19 @@
             </div>
             <div class="m-field">
               <label>Nombre del Equipo <span class="req">*</span></label>
-              <div class="prefix-wrap" id="wrapNombre">
-                <span class="input-prefix">CECSA-</span>
+              <div class="nombre-equipo" id="wrapNombre">
+                <div class="csel" id="cselPrefijo">
+                  <div class="csel-trigger" onclick="toggleCsel('cselPrefijo')">
+                    <span class="csel-val">{{ prefijos_equipo.0 }}-</span>
+                    <span class="csel-arrow"></span>
+                  </div>
+                  <div class="csel-dropdown">
+                    {% for prefijo in prefijos_equipo %}
+                    <div class="csel-option{% if forloop.first %} selected{% endif %}" data-value="{{ prefijo }}">{{ prefijo }}-</div>
+                    {% endfor %}
+                  </div>
+                  <input type="hidden" id="fPrefijo" value="{{ prefijos_equipo.0 }}">
+                </div>
                 <input type="text" id="nombreNumero" placeholder="001" maxlength="3"
                        inputmode="numeric" oninput="soloNumeros(this,3);syncNombre()">
               </div>
@@ -342,6 +353,18 @@
   initCsel('cselAlmTipo',  ()=>{ syncAlm(); });
   initCsel('cselAlmTipo2', ()=>{ syncAlm(); });
   initCsel('cselUsuario', ()=>{ aplicarAsignacion(); });
+  initCsel('cselPrefijo', ()=>{ syncNombre(); });
+  const PREFIJO_INICIAL = document.getElementById('fPrefijo').value;
+  function componerNombre(){
+    const numero = document.getElementById('nombreNumero').value.trim();
+    return numero ? `${document.getElementById('fPrefijo').value}-${numero}` : '';
+  }
+  function fijarNombre(nombre){
+    const guion = nombre.lastIndexOf('-');
+    setCsel('cselPrefijo', nombre.slice(0, guion));
+    document.getElementById('nombreNumero').value = nombre.slice(guion + 1);
+    syncNombre();
+  }
   function ahoraLocal(){
     const d = new Date();
     d.setMinutes(d.getMinutes() - d.getTimezoneOffset());
@@ -367,9 +390,7 @@
   function _llenarCampos(d){
     const form = document.getElementById('equipoForm');
     document.getElementById('fIdEquipo').value = d.id_equipo;
-    const sufijo = d.nombre_equipo.startsWith('CECSA-') ? d.nombre_equipo.slice(6) : d.nombre_equipo;
-    document.getElementById('nombreNumero').value = sufijo;
-    document.getElementById('nombreEquipo').value = d.nombre_equipo;
+    fijarNombre(d.nombre_equipo);
     if(d.tipo_equipo){ setCsel('cselTipo',d.tipo_equipo,'tipoEquipo'); actualizarCampos(d.tipo_equipo); }
     document.getElementById('fMarca').value  = d.marca;
     document.getElementById('fModelo').value = d.modelo;
@@ -448,7 +469,7 @@
     document.querySelector('.btn-cancel').textContent = 'Cancelar';
     form.reset();
     document.getElementById('fIdEquipo').value = '';
-    document.getElementById('nombreNumero').value = '';
+    fijarNombre(`${PREFIJO_INICIAL}-`);
     resetCsel('cselTipo');
     resetCsel('cselEstatus');
     actualizarCampos('');
@@ -462,8 +483,7 @@
     el.value = el.value.replace(/[^0-9]/g, '').slice(0, max);
   }
   function syncNombre(){
-    const num = document.getElementById('nombreNumero').value.trim();
-    document.getElementById('nombreEquipo').value = num ? 'CECSA-'+num : '';
+    document.getElementById('nombreEquipo').value = componerNombre();
   }
   function syncRam(){
     const n = document.getElementById('fRamNum').value.trim();
@@ -632,8 +652,8 @@
     const serie  = document.getElementById('fSerie').value.trim();
     const errores = [];
     if(!nombre)   marcarError('nombreNumero','Nombre del Equipo',errores);
-    else if(yaRegistrado('nombre','CECSA-'+nombre))
-      marcarError('nombreNumero','Nombre del Equipo — CECSA-'+nombre+' ya está registrado',errores);
+    else if(yaRegistrado('nombre', componerNombre()))
+      marcarError('nombreNumero', `Nombre del Equipo — ${componerNombre()} ya está registrado`, errores);
     if(!tipo)     marcarCselError('cselTipo','Tipo de Equipo',errores);
     if(!document.getElementById('fMarca').value.trim())  marcarError('fMarca','Marca',errores);
     if(!document.getElementById('fModelo').value.trim()) marcarError('fModelo','Modelo',errores);

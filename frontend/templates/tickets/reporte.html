@@ -86,10 +86,11 @@
     .fotos-grid img { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: center; }
     .fotos-1 img { grid-column: 1 / -1; width: calc(50% - 6px); justify-self: center; }
     .fotos-3 img:nth-child(3) { grid-column: 1 / -1; width: calc(50% - 6px); justify-self: center; }
-    .realizo { text-align: center; margin-top: 30px; font-size: .85rem; }
-    #firmaCanvas { display: block; margin: 0 auto; }
-    .realizo .nombre { font-weight: 700; border-top: 1px solid #000; display: inline-block; padding-top: 4px; margin-top: 6px; }
-    .realizo .depto { margin-top: 4px; }
+    .firmas { display: flex; justify-content: center; gap: 12mm; margin-top: 30px; text-align: center; }
+    .firma-col { flex: 1 1 0; max-width: 85mm; }
+    .firma-col canvas { display: block; margin: 0 auto; }
+    .firma-col .nombre { font-weight: 700; border-top: 1px solid #000; display: inline-block; padding-top: 4px; margin-top: 6px; }
+    .firma-col .depto { margin-top: 4px; }
     .footer { margin-top: 30px; }
     .footer .copia { text-align: center; color: #0645AD; font-size: 9pt !important; margin-bottom: 10px; }
     .footer .cert-row { margin-top: 4px; }
@@ -133,44 +134,12 @@
   <div class="toolbar">
     {% if niveles.exportar %}
     <a href="{{ reporte_url_pdf }}" class="btn-guardar">💾 Guardar como PDF</a>
-    <button class="btn-imprimir" onclick="imprimirPdf(this)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>Imprimir</button>
+    <button class="btn-imprimir" onclick="window.print()"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>Imprimir</button>
     {% else %}
     <a class="btn-guardar btn-bloqueado">💾 Guardar como PDF</a>
     <button type="button" class="btn-imprimir btn-bloqueado"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9V2h12v7"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect width="12" height="8" x="6" y="14"/></svg>Imprimir</button>
     {% endif %}
   </div>
-  </div>
-<script>
-    window.imprimirPdf = function(btn){
-      const textoOriginal = btn.innerHTML;
-      btn.disabled = true;
-      btn.innerHTML = '⏳ Preparando…';
-      const restaurar = function(){ btn.disabled = false; btn.innerHTML = textoOriginal; };
-      fetch("{{ reporte_url_pdf }}")
-        .then(function(resp){
-          if(!resp.ok) throw new Error('No se pudo generar el PDF');
-          return resp.blob();
-        })
-        .then(function(blob){
-          const urlPdf = URL.createObjectURL(blob);
-          const marco = document.createElement('iframe');
-          marco.style.cssText = 'visibility:hidden;position:absolute;width:0;height:0;border:0;';
-          marco.onload = function(){
-            setTimeout(function(){
-              marco.contentWindow.focus();
-              marco.contentWindow.print();
-              restaurar();
-            }, 400);
-          };
-          document.body.appendChild(marco);
-          marco.src = urlPdf;
-        })
-        .catch(function(){
-          restaurar();
-          window.print();
-        });
-    };
-  </script>
   <div class="hoja-marco"><div class="hoja">
     <table class="encabezado bloque-atomico">
       <tr>
@@ -199,12 +168,13 @@
       <div class="campo"><b>LUGAR DE LA ACTIVIDAD:</b> {{ lugar_actividad|default:"—" }}</div>
       <div class="campo"><b>FECHA:</b> {{ fecha_cierre|date:"d/M/Y" }}</div>
       {% if tipo_ticket %}<div class="campo"><b>TIPO DE SERVICIO:</b> {{ tipo_ticket }}</div>{% endif %}
+      {% if categoria_nombre %}<div class="campo"><b>TIPO DE FALLA:</b> {{ categoria_nombre }}</div>{% endif %}
       <div class="campo"><b>DESCRIPCIÓN DEL TRABAJO:</b> {{ descripcion_trabajo|default:"—" }}</div>
     </div>
 
     <div class="parrafo bloque-atomico">
       <b>POR MEDIO DE LA PRESENTE {{ reporte_accion }}</b> {{ nombre_equipo|default:"—" }}
-      <b>A RESGUARDO DE</b> {{ creador_nombre }}
+      <b>A RESGUARDO DE</b> {{ resguardante_nombre|default:"—" }}
     </div>
 
     {% if diagnostico %}
@@ -229,11 +199,21 @@
     </div>
     {% endif %}
 
-    <div class="realizo bloque-atomico">
-      <div>REALIZO</div>
-      <canvas id="firmaCanvas" width="260" height="90"></canvas>
-      <div class="nombre">{{ tecnico_nombre }}</div>
-      <div class="depto">TECNOLOGIAS DE LA INFORMACION (T.I.)</div>
+    <div class="firmas bloque-atomico">
+      <div class="firma-col">
+        <div>REALIZÓ</div>
+        <canvas id="firmaTiCanvas" width="260" height="90"></canvas>
+        <div class="nombre">{{ tecnico_nombre }}</div>
+        <div class="depto">TECNOLOGIAS DE LA INFORMACION (T.I.)</div>
+      </div>
+      {% if firma_usuario_json %}
+      <div class="firma-col">
+        <div>RECIBÍ DE CONFORMIDAD</div>
+        <canvas id="firmaUsuarioCanvas" width="260" height="90"></canvas>
+        <div class="nombre">{{ firmante_nombre|default:"—" }}</div>
+        <div class="depto">{{ firmante_puesto|default:"USUARIO" }}</div>
+      </div>
+      {% endif %}
     </div>
 
     <div class="footer">
@@ -251,10 +231,11 @@
     </div>
   </div>
   <script>
-    (function(){
-      const trazos = JSON.parse('{{ firma_ti_json|escapejs }}');
+    function dibujarFirma(idCanvas, trazosJson){
+      const canvas = document.getElementById(idCanvas);
+      if(!canvas || !trazosJson) return;
+      const trazos = JSON.parse(trazosJson);
       if(!trazos || trazos.length === 0) return;
-      const canvas = document.getElementById('firmaCanvas');
       const ctx = canvas.getContext('2d');
       let minX=Infinity, minY=Infinity, maxX=-Infinity, maxY=-Infinity;
       trazos.forEach(trazo=>trazo.forEach(p=>{
@@ -279,7 +260,9 @@
         });
         ctx.stroke();
       });
-    })();
+    }
+    dibujarFirma('firmaTiCanvas', '{{ firma_ti_json|escapejs }}');
+    dibujarFirma('firmaUsuarioCanvas', '{{ firma_usuario_json|escapejs }}');
   </script>
   <script>
     window.addEventListener('load', function(){
@@ -289,14 +272,15 @@
       const pxPorMm = 96 / 25.4;
       const altoHojaMm = 279.4;      
       const margenSupMm = 6, margenInfMm = 12;
-      const altoUtilPx = (altoHojaMm - margenSupMm - margenInfMm) * pxPorMm;
-      const alturaEncabezado = encabezado.offsetHeight;
-      const alturaFooter = footer.offsetHeight;
-      const altoDisponiblePx = altoUtilPx - alturaEncabezado - alturaFooter;
+      const separacionPiePx = 12;
+      const altoUtilPx = (altoHojaMm - margenSupMm - margenInfMm) * pxPorMm - separacionPiePx;
       const alto = el => {
         const cs = getComputedStyle(el);
         return el.offsetHeight + parseFloat(cs.marginTop || 0) + parseFloat(cs.marginBottom || 0);
       };
+      const alturaEncabezado = encabezado.offsetHeight;
+      const alturaFooter = footer.offsetHeight + parseFloat(getComputedStyle(footer).bottom || 0);
+      const altoDisponiblePx = altoUtilPx - alturaEncabezado - alturaFooter;
       const ajustarClaseFotos = grid => {
         grid.className = grid.className.replace(/\s*fotos-\d+/g, '') + ' fotos-' + grid.children.length;
       };

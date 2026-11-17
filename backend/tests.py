@@ -33,7 +33,7 @@ CREATE TABLE usuarios (
     fk_puesto varchar(5), session_token varchar(64));
 CREATE UNIQUE INDEX uq_usuarios_username ON usuarios (LOWER(username));
 CREATE TABLE cat_equipos (
-    id_equipo varchar(6) PRIMARY KEY, nombre_equipo varchar(10),
+    id_equipo varchar(6) PRIMARY KEY, nombre_equipo varchar(30),
     tipo_equipo varchar(50), marca varchar(100), modelo varchar(100),
     numero_serie_equipo varchar(100), estatus varchar(3),
     usuario_asignado varchar(200), fk_usuario_asignado varchar(5),
@@ -43,24 +43,24 @@ CREATE TABLE ticket_usuario (
     dirigido_personal varchar(100), descripcion varchar(1000),
     observacion_opcional varchar(1000), estatus_usuario boolean,
     fk_usuario varchar(5), fecha_creacion timestamp, fecha_cierre timestamp,
-    fk_equipo varchar(6), fk_nombre_equipo varchar(10), estatus varchar(3),
+    fk_equipo varchar(6), fk_nombre_equipo varchar(30), estatus varchar(3),
     foto1 bytea, foto2 bytea, foto3 bytea, foto4 bytea,
     motivo_cancelacion varchar(300), fecha_cancelacion timestamp,
-    fk_usuario_cancelo varchar(5));
+    fk_usuario_cancelo varchar(5), categoria varchar(20) NOT NULL DEFAULT 'EQUIPO');
 CREATE TABLE seguimiento_ticket (
     id_atencion serial, fk_ticket varchar(5), fk_usuario_ti varchar(5),
     diagnostico varchar(1000), solucion varchar(1000), observacion varchar(1000),
     imagen_1 bytea, imagen_2 bytea, imagen_3 bytea, imagen_4 bytea,
     firma_ti jsonb, firma_usuario jsonb, estatus_firmas varchar(3),
     fecha_creacion_atencion timestamp, fecha_cierre_atencion timestamp,
-    fk_equipo varchar(6), fk_nombre_equipo varchar(10), tipo_ticket varchar(20),
+    fk_equipo varchar(6), fk_nombre_equipo varchar(30), tipo_ticket varchar(20),
     lugar_actividad varchar(20), es_mantenimiento boolean DEFAULT false,
     es_respaldo boolean DEFAULT false, es_cambio_pieza boolean DEFAULT false,
     numero_atencion smallint DEFAULT 1, motivo_reapertura varchar(300),
     fk_usuario_reabrio varchar(5), fecha_reapertura timestamp);
 CREATE TABLE atencion_respaldo (
     id_respaldo serial PRIMARY KEY, fk_ticket varchar(5), fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(10), tipo_solicitud varchar(50),
+    fk_equipo varchar(6), fk_nombre_equipo varchar(30), tipo_solicitud varchar(50),
     tipo_fuente_datos varchar(100), ruta_unidad_compartida varchar(300),
     archivos_respaldar varchar(300), nombre_servidor varchar(100),
     sistema_operativo varchar(100), ip_servidor varchar(50), tipo_backup varchar(50),
@@ -72,7 +72,7 @@ CREATE TABLE atencion_respaldo (
     fk_usuario_solicitante varchar(5));
 CREATE TABLE atencion_cambio_pieza (
     id_cambio serial PRIMARY KEY, fk_ticket varchar(5), fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(10), fecha_cambio date,
+    fk_equipo varchar(6), fk_nombre_equipo varchar(30), fecha_cambio date,
     origen varchar(30), estatus varchar(10), firma_ti jsonb, firma_usuario jsonb,
     fecha_creacion timestamp, fecha_cierre timestamp);
 CREATE TABLE atencion_cambio_pieza_detalle (
@@ -81,7 +81,7 @@ CREATE TABLE atencion_cambio_pieza_detalle (
     modelo varchar(100), numero_serie varchar(100));
 CREATE TABLE atencion_mantenimiento_independiente (
     id_mantenimiento serial PRIMARY KEY, fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(10), lugar_actividad varchar(100),
+    fk_equipo varchar(6), fk_nombre_equipo varchar(30), lugar_actividad varchar(100),
     descripcion varchar(1000), observaciones varchar(1000),
     hallazgo_pieza_pendiente varchar(300), fk_cambio_generado integer,
     firma_ti jsonb, firma_usuario jsonb, estatus_firmas varchar(10),

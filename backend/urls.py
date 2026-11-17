@@ -28,6 +28,7 @@ urlpatterns = [
     path('tickets/seguimiento/', views.tickets_seguimiento, name='tickets_seguimiento'),
     path('tickets/seguimiento/actualizacion/', views.tickets_seguimiento_actualizacion, name='tickets_seguimiento_actualizacion'),
     path('tickets/atender/<str:id_ticket>/', views.ticket_atender, name='ticket_atender'),
+    path('tickets/detalle/<str:id_ticket>/', views.ticket_detalle, name='ticket_detalle'),
     path('tickets/atencion/datos/<str:id_ticket>/', views.atencion_datos, name='atencion_datos'),
     path('tickets/atencion/imagen/<str:id_ticket>/<int:n>/', views.atencion_imagen, name='atencion_imagen'),
     path('tickets/atencion/guardar/<str:id_ticket>/', views.atencion_guardar, name='atencion_guardar'),

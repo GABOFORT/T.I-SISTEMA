@@ -4,9 +4,12 @@
 
   <td class="cell-hide" data-l="Área"><span class="area-badge">{{ t.area|default:"—" }}</span></td>
 
-  <td class="cell-title" data-l="Asunto">
-    <div class="tk-titulo">{{ t.titulo }}</div>
-    <div class="tk-desc">{{ t.descripcion|truncatechars:60 }}</div>
+  <td class="cell-title tk-asunto" data-l="Asunto">
+    <div class="tk-titulo" title="{{ t.titulo }}">{{ t.titulo }}</div>
+    <div class="tk-meta">
+      {% if t.categoria_nombre %}<span class="chip">{{ t.categoria_nombre }}</span>{% endif %}
+      {% if t.descripcion|upper != t.titulo|upper %}<span class="tk-desc" title="{{ t.descripcion }}">{{ t.descripcion }}</span>{% endif %}
+    </div>
     <div class="solo-movil" style="margin-top:6px">
       <span class="area-badge">{{ t.area|default:"—" }}</span>
     </div>

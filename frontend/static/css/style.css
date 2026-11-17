@@ -940,6 +940,7 @@ table { border-collapse: collapse; }
 .dot-green  { background: var(--success); }
 .dot-yellow { background: var(--warning); }
 .dot-red    { background: var(--danger); }
+.ley-dot { background: currentColor; }
 
 /* ==========================================================================
    07. CARDS Y KPIs
@@ -1269,6 +1270,48 @@ th[data-sort].sort-desc::after { border-top-color: var(--primary-text); opacity:
   font-size: var(--fs-sm);
   color: var(--text-primary);
   line-height: 1.35;
+}
+.tk-asunto { min-width: 260px; }
+.tk-asunto .tk-titulo,
+.tk-asunto .tk-meta { max-width: 320px; }
+.tk-asunto .tk-titulo {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tk-meta {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-top: 4px;
+  min-width: 0;
+}
+.tk-meta .chip { flex-shrink: 0; }
+.tk-meta .tk-desc { margin-top: 0; min-width: 0; }
+
+/* Tablas de tickets en tablet y laptop: nombres y fechas admiten dos
+   renglones y las acciones quedan fijas a la derecha, visibles aunque la
+   tabla se desplace. */
+@media (min-width: 768px) {
+  .tabla-tickets th:last-child,
+  .tabla-tickets td.cell-actions {
+    position: sticky;
+    right: 0;
+    z-index: 1;
+    background: var(--bg-surface);
+    box-shadow: -1px 0 0 var(--border), -12px 0 12px -12px rgba(0, 0, 0, .22);
+  }
+  .tabla-tickets th:last-child { background: var(--bg-hover); }
+  .tabla-tickets tbody tr:hover td.cell-actions { background: var(--bg-hover); }
+}
+@media (min-width: 768px) and (max-width: 1599px) {
+  .tabla-tickets .dir-name { white-space: normal; }
+  .tabla-tickets .fecha-cell { white-space: normal; min-width: 5.5rem; }
+  .tabla-tickets .tk-asunto { min-width: 220px; }
+  .tabla-tickets .tk-asunto .tk-titulo,
+  .tabla-tickets .tk-asunto .tk-meta { max-width: 260px; }
+  .tabla-tickets .tk-desc { max-width: 260px; }
+  .tabla-tickets td.cell-actions .actions { flex-wrap: wrap; justify-content: flex-end; min-width: 9rem; }
 }
 .tk-desc, .u-username, .depto {
   font-size: var(--fs-label);
@@ -1643,6 +1686,16 @@ input:disabled, select:disabled, textarea:disabled {
   white-space: nowrap;
 }
 .input-prefix { border-right: 1px solid var(--border); }
+.nombre-equipo { display: flex; gap: var(--space-2); }
+.nombre-equipo .csel { flex: 0 0 9.5rem; }
+.nombre-equipo .csel-trigger {
+  height: 100%;
+  background: var(--bg-hover);
+  font-size: var(--fs-label);
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.nombre-equipo input { flex: 1; min-width: 0; }
 .input-suffix { border-left: 1px solid var(--border); }
 
 .pass-eye, .pass-wrap button {
@@ -1762,6 +1815,7 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   margin-bottom: var(--space-5);
 }
 .val-alert.show { display: block; }
+.picker-card .val-alert { margin-top: var(--space-4); margin-bottom: 0; }
 .val-alert-title {
   color: var(--danger);
   font-size: var(--fs-sm);
@@ -2183,7 +2237,41 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   pointer-events: none;
 }
 .modal-ver .csel-arrow { display: none; }
+/* El sufijo (GB) y el prefijo del nombre se leen pegados al valor, como texto
+   del mismo campo, y no como un bloque aparte de la captura. */
+.modal-ver .suffix-wrap {
+  gap: .3em;
+  background: transparent;
+  border-color: transparent;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+}
+.modal-ver .input-suffix {
+  padding: 0;
+  background: transparent;
+  border: none;
+  font-size: inherit;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.modal-ver .suffix-wrap:focus-within { border-color: transparent; border-bottom-color: var(--border); box-shadow: none; }
+.modal-ver .suffix-wrap input { flex: 0 1 auto; width: auto; field-sizing: content; }
+.modal-ver .nombre-equipo { gap: 0; }
+.modal-ver .nombre-equipo .csel { flex: 0 0 auto; width: auto; }
+.modal-ver .nombre-equipo .csel-trigger { font-size: var(--fs-body); font-weight: 500; color: var(--text-primary); }
+.modal-ver .m-field input:focus { border-color: transparent; border-bottom-color: var(--border); box-shadow: none; }
 .modal-ver .btn-save { display: none !important; }
+/* Ficha del equipo en consulta: los datos cortos ocupan lo justo y el
+   modelo, que suele ser largo, se queda con el resto de la fila. */
+@media (min-width: 1280px) {
+  .modal-ver .m-grid:has(> #wrapSerie) { grid-template-columns: 90px 190px 140px 160px minmax(0, 1fr); }
+  .modal-ver .m-grid:has(> #wrapSerie) label { white-space: nowrap; }
+  .modal-ver #wrapSerie { grid-column: 1 / 4; }
+  .modal-ver #wrapEstatus { grid-column: 4; }
+  .modal-ver #sec-specs > .m-grid { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .modal-ver #sec-specs label { white-space: nowrap; }
+  .modal-ver #wrapBtnAlm2Field { display: none !important; }
+}
 /* Los campos de la ficha ya quedan inertes arriba (pointer-events), pero los
    botones que agregan o quitan discos no son campos: en consulta se retiran. */
 .modal-ver .btn-add-disk,
@@ -2680,9 +2768,10 @@ input[type="checkbox"]:disabled, input[type="radio"]:disabled { cursor: not-allo
   font-size: var(--fs-label);
   font-weight: 700;
   color: var(--text-muted);
-  width: 24px;
-  text-align: center;
+  white-space: nowrap;
 }
+.suffix-wrap.disk-inp { padding: 0; }
+.disk-list + .btn-add-disk { margin-top: var(--space-3); }
 
 /* ---- Piezas (cambios de pieza) ---- */
 .fila-pieza {
@@ -3185,6 +3274,28 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   .topbar-time { display: none; }
 }
 
+/* Cuatro indicadores en un ancho donde solo caben tres: 2×2 en lugar de 3+1 */
+@media (min-width: 768px) and (max-width: 1099px) {
+  .tk-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* Los siete indicadores de Equipos: una sola fila donde caben, 4+3 donde no */
+@media (min-width: 768px) and (max-width: 1365px) {
+  .eq-stats { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (min-width: 1366px) {
+  .eq-stats { grid-template-columns: repeat(7, minmax(0, 1fr)); gap: var(--space-3); }
+  .eq-stats .eq-stat { padding: var(--space-3) var(--space-4); gap: var(--space-3); }
+  .eq-stats .eq-stat-icon { width: 34px; height: 34px; }
+}
+
+/* Usuarios: tres indicadores fijos más uno por rol, en una sola fila */
+@media (min-width: 1366px) {
+  .us-stats { grid-template-columns: repeat(auto-fit, minmax(136px, 1fr)); gap: var(--space-3); }
+  .us-stats .us-stat { padding: var(--space-3) var(--space-4); gap: var(--space-3); }
+  .us-stats .us-stat-icon { width: 34px; height: 34px; }
+}
+
 /* ---- Tablet y menor: sidebar off-canvas ---- */
 @media (max-width: 1023px) {
   .sidebar {
@@ -3295,7 +3406,7 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   /* Barra de filtros apilada, acción primaria a ancho completo */
   .toolbar, .tk-toolbar, .us-toolbar, .eq-toolbar, .filter-bar { flex-direction: column; align-items: stretch; }
   .tk-filters, .us-filters, .eq-filters { flex-direction: column; align-items: stretch; }
-  .search-wrap { max-width: none; }
+  .search-wrap { flex: 0 0 auto; max-width: none; }
   .tk-select, .us-select, .eq-select, .filter-select { width: 100%; }
   .tk-toolbar > .btn-nuevo, .us-toolbar > .btn-nuevo, .eq-toolbar > .btn-nuevo,
   .toolbar > .btn-nuevo, .cfg-sec-hdr > .btn-nuevo { width: 100%; }
@@ -3351,6 +3462,9 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   .tbl-cards td.cell-title::before { display: none; }
   .tbl-cards .tk-titulo, .tbl-cards .td-nombre, .tbl-cards .u-nombre { font-size: var(--fs-h3); }
   .tbl-cards .tk-desc { white-space: normal; max-width: none; }
+  .tbl-cards .tk-asunto { min-width: 0; }
+  .tbl-cards .tk-asunto .tk-titulo { white-space: normal; max-width: none; }
+  .tbl-cards .tk-asunto .tk-meta { flex-wrap: wrap; max-width: none; }
 
   /* Cabecera de la tarjeta: folio a la izquierda, estatus a la derecha */
   .tbl-cards td.cell-head {
@@ -3422,6 +3536,7 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   }
   /* Cuando hay evidencias debajo, el modal deja de ocupar toda la altura */
   .modal-overlay:has(.fotos-panel) .modal { min-height: 0; }
+  .modal-overlay:has(.fotos-panel) { justify-content: flex-start; padding: 0; }
 
   .modal-header {
     border-radius: 0;
@@ -3466,6 +3581,7 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   .fotos-panel-grid, .fotos-grid { grid-template-columns: 1fr 1fr; }
   /* En el telefono la foto se toma en vertical: la celda acompana. */
   .foto-big-cell { aspect-ratio: 3 / 4; }
+  .modal-body .foto-big-cell { aspect-ratio: 4 / 3; }
   .foto-big-label .no-foto .icon { width: 28px; height: 28px; }
 
   .info-card { grid-template-columns: 1fr; gap: var(--space-3); }
@@ -3503,7 +3619,7 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
     padding: var(--space-3) var(--space-4);
   }
   .cal-cell.vacia { display: none; }
-  .cal-cell.pasada { display: none; }
+  .cal-cell.pasada, .cal-cell.cerrada { display: none; }
   .cal-num {
     min-width: 62px;
     font-size: var(--fs-h3);
@@ -3684,5 +3800,6 @@ input:focus-visible, select:focus-visible, textarea:focus-visible,
 }
 @media (max-width: 599px) {
   .tk-rango { width: 100%; }
-  .tk-rango input[type="date"] { flex: 1 1 8rem; min-width: 0; }
+  .tk-rango input[type="date"] { flex: 1 1 0; min-width: 0; }
+  .tk-rango .btn-mini { flex: 1 0 100%; }
 }

@@ -1,10 +1,13 @@
 {% for t in tickets %}
-<tr data-estatus="{{ t.estatus }}" data-area="{{ t.area }}">
+<tr data-estatus="{{ t.estatus }}" data-area="{{ t.area }}" data-categoria="{{ t.categoria }}">
   <td class="cell-head" data-l="Folio"><span class="tk-id">#{{ t.id_ticket }}</span></td>
   <td class="cell-hide" data-l="Área"><span class="area-badge">{{ t.area|default:"—" }}</span></td>
-  <td class="cell-title" data-l="Asunto">
-    <div class="tk-titulo">{{ t.titulo }}</div>
-    <div class="tk-desc">{{ t.descripcion|truncatechars:60 }}</div>
+  <td class="cell-title tk-asunto" data-l="Asunto">
+    <div class="tk-titulo" title="{{ t.titulo }}">{{ t.titulo }}</div>
+    <div class="tk-meta">
+      {% if t.categoria_nombre %}<span class="chip">{{ t.categoria_nombre }}</span>{% endif %}
+      {% if t.descripcion|upper != t.titulo|upper %}<span class="tk-desc" title="{{ t.descripcion }}">{{ t.descripcion }}</span>{% endif %}
+    </div>
     <div class="solo-movil" style="margin-top:6px"><span class="area-badge">{{ t.area|default:"—" }}</span></div>
   </td>
   <td data-l="Creado por">
@@ -26,10 +29,14 @@
   <td class="fecha-cell" data-l="Fecha de envío">{{ t.fecha_cierre|date:"d/m/Y H:i" }}</td>
   <td class="tc cell-actions" data-l="Acciones">
     {% if rol_id == 'ti1' %}
+      <div class="actions" style="flex-wrap:wrap">
+      <button type="button" class="ab ab-view" title="Ver detalle" aria-label="Ver el detalle del ticket {{ t.id_ticket }}"
+              data-id="{{ t.id_ticket }}" onclick="abrirModalDetalle(this)">
+        <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg>
+      </button>
       {% if t.estatus == 'CAN' %}
       <span class="tipo-hint">Cancelado</span>
       {% elif t.estatus == 'PEN' %}
-      <div class="actions" style="flex-wrap:wrap">
         {% if niveles.modificar %}
         <form method="POST" action="{% url 'ticket_atender' t.id_ticket %}">
           {% csrf_token %}
@@ -44,9 +51,7 @@
         {% else %}
         <button type="button" class="btn-secondary btn-mini btn-bloqueado">Cancelar</button>
         {% endif %}
-      </div>
       {% elif t.estatus_firmas == 'PEN' %}
-      <div class="actions" style="flex-wrap:wrap">
         {% if niveles.modificar %}
         <button type="button" class="btn-atender" data-id="{{ t.id_ticket }}" onclick="abrirModalAtencion(this)">Diagnosticar</button>
         <button type="button" class="btn-secondary btn-mini" data-id="{{ t.id_ticket }}"
@@ -58,11 +63,9 @@
         <button type="button" class="btn-secondary btn-mini" data-id="{{ t.id_ticket }}"
                 onclick="abrirModalCancelar(this)">Cancelar</button>
         {% endif %}
-      </div>
       {% elif t.estatus_firmas == 'PTI' %}
       <span class="sbadge sb-proceso">Falta firma usuario</span>
       {% elif t.estatus_firmas == 'FIN' %}
-      <div class="actions" style="flex-wrap:wrap">
         {% if t.es_mantenimiento %}<a href="{% url 'reporte_mantenimiento' t.id_ticket %}" target="_blank" class="btn-atender">Mant.</a>{% endif %}
         {% if t.es_respaldo and t.id_respaldo %}<a href="{% url 'reporte_respaldo' t.id_respaldo %}" target="_blank" class="btn-atender">Resp.</a>{% endif %}
         {% if t.es_cambio_pieza and t.id_cambio %}<a href="{% url 'reporte_cambio_pieza' t.id_cambio %}" target="_blank" class="btn-atender">Pieza</a>{% endif %}
@@ -71,10 +74,8 @@
         <button type="button" class="btn-secondary btn-mini" data-id="{{ t.id_ticket }}"
                 onclick="abrirModalReabrir(this)">Reabrir</button>
         {% endif %}
-      </div>
-      {% else %}
-      <span class="tipo-hint">—</span>
       {% endif %}
+      </div>
     {% else %}
       {% if t.estatus == 'CAN' %}
       <span class="tipo-hint">Cancelado</span>
