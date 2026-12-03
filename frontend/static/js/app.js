@@ -522,6 +522,13 @@
       })
     : null;
 
+  function observarHijos(cuerpo) {
+    if (!vigilanteCuerpo) return;
+    Array.prototype.forEach.call(cuerpo.children, function (hijo) {
+      vigilanteCuerpo.observe(hijo);
+    });
+  }
+
   function ajustarScrollCuerpo(c) {
     var cuerpo = c.querySelector('.modal-body');
     if (!cuerpo) return;
@@ -529,10 +536,14 @@
     if (cuerpo.dataset.vigilado) return;
     cuerpo.dataset.vigilado = '1';
 
-    if (vigilanteCuerpo) {
-      Array.prototype.forEach.call(cuerpo.children, function (hijo) {
-        vigilanteCuerpo.observe(hijo);
-      });
+    observarHijos(cuerpo);
+    // Los modales que cargan su contenido por fetch reemplazan los hijos del
+    // cuerpo: los nuevos no estaban vigilados y el scroll quedaba apagado.
+    if (typeof MutationObserver === 'function') {
+      new MutationObserver(function () {
+        observarHijos(cuerpo);
+        evaluarScroll(cuerpo);
+      }).observe(cuerpo, { childList: true });
     }
     // Toda revelacion de campos en el sistema nace de un clic o de un cambio
     // de valor; revisar tras ellos cubre los casos que el observador no ve,
