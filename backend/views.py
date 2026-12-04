@@ -1,3 +1,4 @@
+import io
 import logging
 import os
 import threading
@@ -3497,6 +3498,99 @@ def equipos_lista(request):
 def equipos_actualizacion(request):
     equipos, stats = _equipos_y_stats(request)
     return _respuesta_filas(request, 'equipos/_filas.html', {'equipos': equipos}, stats)
+
+
+COLUMNAS_EXCEL_EQUIPOS = (
+    ('ID', 'id_equipo', 10), ('Nombre', 'nombre_equipo', 16), ('Tipo', 'tipo_equipo', 11),
+    ('Marca', 'marca', 14), ('Modelo', 'modelo', 30), ('No. serie', 'numero_serie_equipo', 20),
+    ('Estatus', 'estatus', 11), ('Área', 'area_asignada', 24),
+    ('Usuario asignado', 'usuario_asignado', 38), ('Fecha de asignación', 'fecha_asignacion', 14),
+    ('Procesador', 'procesador', 34), ('RAM', 'ram', 9), ('Almacenamiento', 'almacenamiento', 28),
+    ('Sistema operativo', 'sistema_operativo', 24), ('Office', 'version_office', 16),
+    ('Batería integrada', 'bateria_integrada', 10), ('Serie batería', 'numero_serie_bateria', 30),
+    ('Serie cargador', 'numero_serie_cargador', 30), ('Observación', 'observacion_equipo', 36),
+    ('Nota', 'nota_equipo', 36), ('Fecha de alta', 'fecha_creacion', 14),
+    ('Última modificación', 'fecha_modificacion', 14),
+)
+MAX_EQUIPOS_EXCEL = 5000
+
+
+def _valor_excel(columna, valor):
+    if isinstance(valor, bool):
+        return 'Sí' if valor else 'No'
+    if columna == 'estatus':
+        return {'ACT': 'ACTIVO', 'INA': 'INACTIVO'}.get(valor, valor)
+    return valor
+
+
+def _libro_equipos(filas, generado_por, filtros):
+    from openpyxl import Workbook
+    from openpyxl.styles import Alignment, Font, PatternFill
+    from openpyxl.utils import get_column_letter
+
+    libro = Workbook()
+    hoja = libro.active
+    hoja.title = 'Equipos'
+    hoja.append(['EQUIPOS DE CÓMPUTO'])
+    hoja.append([f'Generado: {datetime.now():%d/%m/%Y %H:%M} por {generado_por}'])
+    hoja.append([f'Filtros: {filtros or "Sin filtros"}   ·   Total: {len(filas)} equipos'])
+    hoja.append([])
+    hoja.append([titulo for titulo, _, _ in COLUMNAS_EXCEL_EQUIPOS])
+    for fila in filas:
+        hoja.append([_valor_excel(columna, valor)
+                     for (_, columna, _), valor in zip(COLUMNAS_EXCEL_EQUIPOS, fila)])
+
+    hoja['A1'].font = Font(bold=True, size=14, color='1F4E79')
+    encabezado = 5
+    for i, (_, _, ancho) in enumerate(COLUMNAS_EXCEL_EQUIPOS, start=1):
+        celda = hoja.cell(row=encabezado, column=i)
+        celda.font = Font(bold=True, color='FFFFFF')
+        celda.fill = PatternFill('solid', fgColor='1F4E79')
+        celda.alignment = Alignment(vertical='center', wrap_text=True)
+        hoja.column_dimensions[get_column_letter(i)].width = ancho
+    for fila in hoja.iter_rows(min_row=encabezado + 1):
+        for celda in fila:
+            if isinstance(celda.value, str):
+                celda.data_type = 's'
+            elif isinstance(celda.value, datetime):
+                celda.number_format = 'dd/mm/yyyy'
+    hoja.freeze_panes = hoja.cell(row=encabezado + 1, column=1)
+    ultima_columna = get_column_letter(len(COLUMNAS_EXCEL_EQUIPOS))
+    hoja.auto_filter.ref = f'A{encabezado}:{ultima_columna}{max(hoja.max_row, encabezado)}'
+    return libro
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('exportar')
+def equipos_exportar_excel(request):
+    if request.method != 'POST':
+        return redirect('equipos_lista')
+    ids = [i[:6] for i in request.POST.getlist('ids') if i][:MAX_EQUIPOS_EXCEL]
+    if not ids:
+        messages.error(request, 'No hay equipos en la lista para exportar.')
+        return redirect('equipos_lista')
+    filtros = _texto(request, 'filtros', 300)
+    columnas = ', '.join(columna for _, columna, _ in COLUMNAS_EXCEL_EQUIPOS)
+    with connection.cursor() as cursor:
+        cursor.execute(f"""
+            SELECT {columnas} FROM cat_equipos
+            WHERE id_equipo = ANY(%s)
+            ORDER BY fecha_creacion DESC
+        """, [ids])
+        filas = cursor.fetchall()
+        _bitacora(cursor, request, 'EXPORTA', 'cat_equipos', 'excel',
+                  f'{len(filas)} equipos. Filtros: {filtros or "ninguno"}')
+    generado_por = _nombre_completo(request.session.get('usuario_nombre'),
+                                    request.session.get('usuario_paterno'),
+                                    request.session.get('usuario_materno'))
+    archivo = io.BytesIO()
+    _libro_equipos(filas, generado_por, filtros).save(archivo)
+    respuesta = HttpResponse(
+        archivo.getvalue(),
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    respuesta['Content-Disposition'] = f'attachment; filename="Equipos_Computo_{date_type.today():%Y-%m-%d}.xlsx"'
+    return respuesta
 
 @login_requerido
 @rol_requerido('ti1')

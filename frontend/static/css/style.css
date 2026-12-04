@@ -1104,6 +1104,8 @@ a.stat-card:hover, a.tk-stat:hover, a.us-stat:hover, a.eq-stat:hover,
    08. TOOLBAR / FILTROS
    ========================================================================== */
 
+.eq-acciones { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+
 .toolbar, .tk-toolbar, .us-toolbar, .eq-toolbar, .filter-bar, .toolbar-top {
   display: flex;
   align-items: center;
@@ -3410,6 +3412,7 @@ a.foto-big-cell:focus-visible { outline: 2px solid var(--primary); outline-offse
   .tk-select, .us-select, .eq-select, .filter-select { width: 100%; }
   .tk-toolbar > .btn-nuevo, .us-toolbar > .btn-nuevo, .eq-toolbar > .btn-nuevo,
   .toolbar > .btn-nuevo, .cfg-sec-hdr > .btn-nuevo { width: 100%; }
+  .eq-acciones > button { flex: 1 1 0; }
 
   /* ── TABLAS → TARJETAS ──
      Las tablas marcadas con .tbl-cards se recomponen como lista de tarjetas.

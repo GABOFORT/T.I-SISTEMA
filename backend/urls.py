@@ -8,6 +8,7 @@ urlpatterns = [
     path('equipos/', views.equipos_lista, name='equipos_lista'),
     path('equipos/actualizacion/', views.equipos_actualizacion, name='equipos_actualizacion'),
     path('equipos/guardar/', views.equipo_guardar, name='equipo_guardar'),
+    path('equipos/exportar-excel/', views.equipos_exportar_excel, name='equipos_exportar_excel'),
     path('equipos/datos/<str:id_equipo>/', views.equipo_datos, name='equipo_datos'),
     path('equipos/actualizar/<str:id_equipo>/', views.equipo_actualizar, name='equipo_actualizar'),
     path('usuarios/', views.usuarios_lista, name='usuarios_lista'),

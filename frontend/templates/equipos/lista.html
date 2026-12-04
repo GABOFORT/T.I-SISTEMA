@@ -49,11 +49,18 @@
           <select class="eq-select" id="filterEstatus"><option value="">Todos los estatus</option><option value="ACT">Activo</option><option value="INA">Inactivo</option></select>
           <select class="eq-select" id="filterArea"><option value="">Todas las áreas</option>{% for area in areas %}<option value="{{ area }}">{{ area }}</option>{% endfor %}</select>
         </div>
-        {% if niveles.crear %}
-        <button class="btn-nuevo" onclick="abrirModal()"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</button>
-        {% else %}
-        <button type="button" class="btn-nuevo btn-bloqueado"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</button>
-        {% endif %}
+        <div class="eq-acciones">
+          {% if niveles.exportar %}
+          <button type="button" class="btn-secondary" onclick="exportarExcel()"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-file"/></svg> Exportar Excel</button>
+          {% else %}
+          <button type="button" class="btn-secondary btn-bloqueado" data-tip="Tu nivel de acceso no permite exportar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-file"/></svg> Exportar Excel</button>
+          {% endif %}
+          {% if niveles.crear %}
+          <button class="btn-nuevo" onclick="abrirModal()"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</button>
+          {% else %}
+          <button type="button" class="btn-nuevo btn-bloqueado"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Equipo</button>
+          {% endif %}
+        </div>
       </div>
       <div class="tbl-wrap tbl-cards">
   <div class="tbl-scroll">
@@ -731,6 +738,27 @@
   filterTipo.addEventListener('change', filtrarTabla);
   filterEstatus.addEventListener('change', filtrarTabla);
   filterArea.addEventListener('change', filtrarTabla);
+
+  function exportarExcel(){
+    const visibles = [...document.querySelectorAll('#equiposTbody tr[data-id]')].filter(r=>r.style.display !== 'none');
+    const filtros = [
+      searchInput.value.trim() && `Búsqueda = "${searchInput.value.trim()}"`,
+      ...[filterTipo, filterEstatus, filterArea].filter(s=>s.value).map(s=>s.options[s.selectedIndex].text),
+    ].filter(Boolean).join(' · ');
+    const form = document.createElement('form');
+    form.method = 'post';
+    form.action = "{% url 'equipos_exportar_excel' %}";
+    const campos = [['csrfmiddlewaretoken', document.querySelector('[name=csrfmiddlewaretoken]').value],
+                    ['filtros', filtros], ...visibles.map(r=>['ids', r.dataset.id])];
+    campos.forEach(([name, value])=>{
+      const input = document.createElement('input');
+      input.type = 'hidden'; input.name = name; input.value = value;
+      form.appendChild(input);
+    });
+    document.body.appendChild(form);
+    form.submit();
+    form.remove();
+  }
 
   /* Estado inicial del formulario desde el mismo sitio que lo restablece al
      cerrar: sin tipo elegido no hay ningun bloque de campos activo. */

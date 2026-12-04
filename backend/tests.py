@@ -36,8 +36,14 @@ CREATE TABLE cat_equipos (
     id_equipo varchar(6) PRIMARY KEY, nombre_equipo varchar(30),
     tipo_equipo varchar(50), marca varchar(100), modelo varchar(100),
     numero_serie_equipo varchar(100), estatus varchar(3),
-    usuario_asignado varchar(200), fk_usuario_asignado varchar(5),
-    fecha_creacion timestamp);
+    observacion_equipo varchar(500), nota_equipo varchar(500),
+    fecha_creacion timestamp, fecha_modificacion timestamp,
+    bateria_integrada boolean, numero_serie_bateria varchar(100),
+    numero_serie_cargador varchar(100), procesador varchar(100), ram varchar(20),
+    almacenamiento varchar(50), sistema_operativo varchar(100),
+    version_office varchar(100), usuario_asignado varchar(200),
+    area_asignada varchar(100), fecha_asignacion timestamp,
+    fk_usuario_asignado varchar(5));
 CREATE SEQUENCE sec_ticket_usuario START 100;
 CREATE TABLE ticket_usuario (
     id_ticket varchar(5) PRIMARY KEY DEFAULT nextval('sec_ticket_usuario'), titulo varchar(200), area varchar(100),
@@ -363,3 +369,58 @@ class PruebaFirmaPendiente(BaseSeguridad):
         r = cli.get('/tickets/', HTTP_HOST='localhost')
         self.assertContains(r, 'Tienes el ticket #T1 pendiente de tu firma')
         self.assertContains(r, 'href="/tickets/seguimiento/"')
+
+
+class PruebaExportarEquiposExcel(BaseSeguridad):
+    URL = '/equipos/exportar-excel/'
+
+    def exportar(self, cli, ids, filtros=''):
+        return cli.post(self.URL, {'ids': ids, 'filtros': filtros}, HTTP_HOST='localhost')
+
+    def hoja(self, respuesta):
+        import io
+        from openpyxl import load_workbook
+        return load_workbook(io.BytesIO(respuesta.content)).active
+
+    def test_exporta_solo_los_equipos_visibles(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        r = self.exportar(ti, ['EQ1'], 'Área = OBRA')
+        self.assertEqual(r['Content-Type'],
+                         'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+        hoja = self.hoja(r)
+        self.assertEqual(hoja.max_row, 6)
+        self.assertEqual(hoja['A6'].value, 'EQ1')
+        self.assertEqual(hoja['G6'].value, 'ACTIVO')
+        self.assertIn('Área = OBRA', hoja['A3'].value)
+
+    def test_sin_filtros_exporta_todos(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.assertEqual(self.hoja(self.exportar(ti, ['EQ1', 'EQ2'])).max_row, 7)
+
+    def test_un_texto_con_igual_no_se_vuelve_formula(self):
+        with connection.cursor() as c:
+            c.execute("UPDATE cat_equipos SET nota_equipo='=HYPERLINK(\"http://x\")' WHERE id_equipo='EQ1'")
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        celda = self.hoja(self.exportar(ti, ['EQ1']))['T6']
+        self.assertEqual(celda.data_type, 's')
+
+    def test_usuario_normal_no_puede_exportar(self):
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        r = self.exportar(usuario, ['EQ1'])
+        self.assertNotEqual(r.get('Content-Type'),
+                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+    def test_sin_nivel_de_exportar_no_descarga(self):
+        with connection.cursor() as c:
+            c.execute("UPDATE cat_nivel SET exportar=0 WHERE id_nivel='tot1'")
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        r = self.exportar(ti, ['EQ1'])
+        self.assertNotEqual(r.get('Content-Type'),
+                            'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+
+    def test_la_exportacion_queda_en_bitacora(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.exportar(ti, ['EQ1'])
+        with connection.cursor() as c:
+            c.execute("SELECT detalle FROM bitacora WHERE accion='EXPORTA' AND tabla_afectada='cat_equipos'")
+            self.assertIn('1 equipos', c.fetchone()[0])
