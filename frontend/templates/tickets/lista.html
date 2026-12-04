@@ -71,7 +71,11 @@
       <option value="FIN">Finalizado</option>
     </select>
   </div>
-  {% if niveles.crear %}
+  {% if niveles.crear and firma_pendiente %}
+  <a class="btn-nuevo btn-bloqueado" href="{% url firma_pendiente.1 %}" data-tip="{{ firma_pendiente.0 }}">
+    <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
+  </a>
+  {% elif niveles.crear %}
   <button class="btn-nuevo" onclick="abrirModalNuevo()">
     <svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo ticket
   </button>

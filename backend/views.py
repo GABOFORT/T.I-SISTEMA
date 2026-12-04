@@ -189,6 +189,38 @@ def _atencion_actual(cursor, id_ticket):
     return cursor.fetchone()
 
 
+def _firma_pendiente(cursor, usuario_id):
+    """Lo que el usuario debe firmar antes de poder crear otro ticket:
+    (mensaje, vista donde se firma) o None si no debe nada."""
+    cursor.execute("""
+        SELECT t.id_ticket
+        FROM seguimiento_ticket s
+        JOIN ticket_usuario t ON t.id_ticket = s.fk_ticket
+        WHERE t.fk_usuario = %s AND t.estatus != 'CAN' AND s.estatus_firmas = 'PTI'
+        ORDER BY s.fecha_creacion_atencion
+        LIMIT 1
+    """, [usuario_id])
+    ticket = cursor.fetchone()
+    if ticket:
+        return (f'Tienes el ticket #{ticket[0]} pendiente de tu firma. '
+                'Fírmalo en Seguimiento para poder crear uno nuevo.', 'tickets_seguimiento')
+    ids_equipo = [e[0] for e in _equipos_de_usuario(cursor, usuario_id)]
+    if not ids_equipo:
+        return None
+    cursor.execute("""
+        SELECT id_respaldo, fk_nombre_equipo
+        FROM atencion_respaldo
+        WHERE fk_ticket IS NULL AND estatus_firmas = 'PTI' AND fk_equipo = ANY(%s)
+        ORDER BY fecha_creacion
+        LIMIT 1
+    """, [ids_equipo])
+    respaldo = cursor.fetchone()
+    if respaldo:
+        return (f'Tienes el respaldo #{respaldo[0]} de tu equipo {respaldo[1] or ""} pendiente de tu firma. '
+                'Fírmalo en Mi equipo para poder crear un ticket nuevo.', 'historial_mi_equipo')
+    return None
+
+
 def _tecnicos_ti(cursor):
     cursor.execute("""
         SELECT id_usuario, nombre, apellido_paterno, apellido_materno
@@ -713,10 +745,12 @@ def tickets_lista(request):
     with connection.cursor() as cursor:
         equipos = _equipos_seleccionables(cursor, request)
         impresoras = _impresoras_activas(cursor)
+        firma_pendiente = _firma_pendiente(cursor, request.session.get('usuario_id'))
     ctx = {
         'tickets':    tickets,
         'equipos':    equipos,
         'impresoras': impresoras,
+        'firma_pendiente': firma_pendiente,
         'categorias': CATEGORIAS_FALLA,
         'stats':      stats,
         **_ctx_ventana(desde, hasta, len(tickets)),
@@ -746,6 +780,10 @@ def ticket_guardar(request):
             return redirect('tickets_lista')
         fotos.append(foto)
     with connection.cursor() as cursor:
+        pendiente = _firma_pendiente(cursor, request.session.get('usuario_id'))
+        if pendiente:
+            messages.error(request, pendiente[0])
+            return redirect(pendiente[1])
         fk_equipo, fk_nombre_equipo, error = _equipo_del_ticket(
             cursor, request, datos['categoria'], datos['fk_equipo'])
         if error:
@@ -3400,7 +3438,7 @@ def _equipos_y_stats(request):
         s = cursor.fetchone()
         cursor.execute("""
             SELECT id_equipo, nombre_equipo, tipo_equipo, marca, modelo,
-                   numero_serie_equipo, usuario_asignado, estatus
+                   numero_serie_equipo, usuario_asignado, estatus, area_asignada
             FROM cat_equipos
             ORDER BY fecha_creacion DESC
         """)
@@ -3447,6 +3485,7 @@ def equipos_lista(request):
     return render(request, 'equipos/lista.html', {
         'stats': stats,
         'equipos': equipos,
+        'areas': sorted({eq[8] for eq in equipos if eq[8]}),
         'usuarios': usuarios,
         'prefijos_equipo': PREFIJOS_EQUIPO,
     })

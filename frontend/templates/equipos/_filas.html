@@ -1,9 +1,9 @@
 {% for eq in equipos %}
-<tr data-tipo="{{ eq.2 }}" data-estatus="{{ eq.7 }}" data-id="{{ eq.0 }}" data-nombre="{{ eq.1 }}" data-serie="{{ eq.5|default:'' }}">
+<tr data-tipo="{{ eq.2 }}" data-estatus="{{ eq.7 }}" data-area="{{ eq.8|default:'' }}" data-id="{{ eq.0 }}" data-nombre="{{ eq.1 }}" data-serie="{{ eq.5|default:'' }}">
   <td class="td-id cell-head" data-l="ID">{{ eq.0 }}</td>
   <td class="td-nombre cell-title" data-l="Nombre / Área">
     <strong>{{ eq.1 }}</strong>
-    <span>{{ eq.3|default:"" }}{% if eq.3 and eq.4 %} / {% endif %}{{ eq.4|default:"" }}</span>
+    <span>{{ eq.8|default:"Sin área" }}</span>
   </td>
   <td data-l="Tipo">
     {% if eq.2 == 'Laptop' %}<span class="tbadge tb-laptop">Laptop</span>

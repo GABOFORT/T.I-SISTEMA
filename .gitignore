@@ -220,3 +220,8 @@ __marimo__/
 # Binario y certificados de Caddy
 caddy/caddy.exe
 caddy/datos/
+
+# Bitacoras del servidor
+logs/
+# Configuracion propia del servidor (IP y rutas internas)
+caddy/Caddyfile

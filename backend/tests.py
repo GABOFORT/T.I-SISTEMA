@@ -38,8 +38,9 @@ CREATE TABLE cat_equipos (
     numero_serie_equipo varchar(100), estatus varchar(3),
     usuario_asignado varchar(200), fk_usuario_asignado varchar(5),
     fecha_creacion timestamp);
+CREATE SEQUENCE sec_ticket_usuario START 100;
 CREATE TABLE ticket_usuario (
-    id_ticket varchar(5) PRIMARY KEY, titulo varchar(200), area varchar(100),
+    id_ticket varchar(5) PRIMARY KEY DEFAULT nextval('sec_ticket_usuario'), titulo varchar(200), area varchar(100),
     dirigido_personal varchar(100), descripcion varchar(1000),
     observacion_opcional varchar(1000), estatus_usuario boolean,
     fk_usuario varchar(5), fecha_creacion timestamp, fecha_cierre timestamp,
@@ -301,3 +302,64 @@ class PruebaXSS(BaseSeguridad):
             texto = archivo.read_text(encoding='utf-8')
             self.assertNotIn('|safe', texto, f'{archivo.name} desactiva el escapado')
             self.assertNotIn('autoescape off', texto, f'{archivo.name} desactiva el escapado')
+
+
+class PruebaFirmaPendiente(BaseSeguridad):
+    TICKET_NUEVO = {'titulo': 'SIN RED', 'id_area': 'OBRA', 'id_dirigido': 'T.I',
+                    'categoria': 'RED', 'descripcion': 'No hay internet'}
+
+    def crear_ticket(self):
+        cli = self.entrar('usuario', 'Clave-Usuario-1')
+        r = cli.post('/tickets/guardar/', self.TICKET_NUEVO, HTTP_HOST='localhost')
+        with connection.cursor() as c:
+            c.execute("SELECT COUNT(*) FROM ticket_usuario WHERE titulo='SIN RED'")
+            return r, c.fetchone()[0]
+
+    def atencion(self, estatus_firmas):
+        with connection.cursor() as c:
+            c.execute("""INSERT INTO seguimiento_ticket (fk_ticket, fk_usuario_ti, estatus_firmas,
+                                                         fecha_creacion_atencion)
+                         VALUES ('T1','TEC01',%s, now())""", [estatus_firmas])
+
+    def test_sin_pendientes_si_crea(self):
+        self.assertEqual(self.crear_ticket()[1], 1)
+
+    def test_ticket_en_atencion_sin_firma_de_ti_no_bloquea(self):
+        self.atencion('PEN')
+        self.assertEqual(self.crear_ticket()[1], 1)
+
+    def test_ticket_firmado_por_ti_bloquea_hasta_que_firme_el_usuario(self):
+        self.atencion('PTI')
+        r, creados = self.crear_ticket()
+        self.assertEqual(creados, 0)
+        self.assertEqual(r.url, '/tickets/seguimiento/')
+        with connection.cursor() as c:
+            c.execute("UPDATE seguimiento_ticket SET estatus_firmas='FIN' WHERE fk_ticket='T1'")
+        self.assertEqual(self.crear_ticket()[1], 1)
+
+    def test_ticket_cancelado_no_bloquea(self):
+        self.atencion('PTI')
+        with connection.cursor() as c:
+            c.execute("UPDATE ticket_usuario SET estatus='CAN' WHERE id_ticket='T1'")
+        self.assertEqual(self.crear_ticket()[1], 1)
+
+    def test_respaldo_de_su_equipo_pendiente_bloquea(self):
+        with connection.cursor() as c:
+            c.execute("""INSERT INTO atencion_respaldo (id_respaldo, fk_equipo, fk_nombre_equipo,
+                                                        fk_usuario_ti, estatus_firmas, fecha_creacion)
+                         VALUES (2,'EQ1','PC-001','TEC01','PTI', now())""")
+        r, creados = self.crear_ticket()
+        self.assertEqual(creados, 0)
+        self.assertEqual(r.url, '/mi-equipo/')
+
+    def test_respaldo_de_otro_equipo_no_bloquea(self):
+        with connection.cursor() as c:
+            c.execute("UPDATE atencion_respaldo SET estatus_firmas='PTI' WHERE id_respaldo=1")
+        self.assertEqual(self.crear_ticket()[1], 1)
+
+    def test_el_boton_avisa_y_lleva_a_firmar(self):
+        self.atencion('PTI')
+        cli = self.entrar('usuario', 'Clave-Usuario-1')
+        r = cli.get('/tickets/', HTTP_HOST='localhost')
+        self.assertContains(r, 'Tienes el ticket #T1 pendiente de tu firma')
+        self.assertContains(r, 'href="/tickets/seguimiento/"')
