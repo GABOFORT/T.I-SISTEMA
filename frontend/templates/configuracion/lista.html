@@ -38,6 +38,7 @@
   <button class="tab" data-tab="tab-permisos" type="button">Permisos</button>
   <button class="tab" data-tab="tab-roles" type="button">Roles</button>
   <button class="tab" data-tab="tab-auditoria" type="button">Auditoría</button>
+  <button class="tab" data-tab="tab-manuales" type="button">Manuales</button>
 </nav>
 
 <div class="tab-panel active" id="tab-niveles">
@@ -294,10 +295,76 @@
         </div>
       </div>
 </div>
+
+<div class="tab-panel" id="tab-manuales">
+      <div class="cfg-section">
+        <div class="cfg-sec-hdr">
+          <div>
+            <h3 class="cfg-sec-title">Manuales</h3>
+            <div class="cfg-sec-sub">Solo PDF, máximo 20 MB. El Manual de Usuario lo ven todos; el de Sala de Juntas, T.I. y Reservaciones; el de T.I., solo T.I.</div>
+          </div>
+        </div>
+        <div class="tbl-wrap tbl-cards">
+  <div class="tbl-scroll">
+    <table>
+            <thead><tr><th>Manual</th><th>Archivo</th><th class="cell-hide">Tamaño</th><th>Actualizado</th><th class="cell-hide">Subido por</th><th class="tc">Acciones</th></tr></thead>
+            <tbody>
+              {% for m in manuales %}
+              <tr>
+                <td class="cell-title txt-label" data-l="Manual">{{ m.titulo }}</td>
+                <td data-l="Archivo">{% if m.archivo %}{{ m.archivo }}{% else %}<span class="eb-ina">SIN PDF</span>{% endif %}</td>
+                <td class="cell-hide" data-l="Tamaño">{% if m.archivo %}{{ m.tamano|filesizeformat }}{% else %}—{% endif %}</td>
+                <td class="fecha-cell" data-l="Actualizado">{% if m.fecha %}{{ m.fecha|date:"d/m/Y H:i" }}{% else %}—{% endif %}</td>
+                <td class="cell-hide" data-l="Subido por">{{ m.subido_por|default:"—" }}</td>
+                <td class="tc cell-actions" data-l="Acciones">
+                  <div class="actions">
+                    {% if m.archivo %}
+                    <a class="ab ab-view" href="{% url 'manual_ver' m.clave %}" target="_blank" rel="noopener" aria-label="Ver" title="Ver"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg></a>
+                    {% endif %}
+                    {% if m.archivo and niveles.modificar or not m.archivo and niveles.crear %}
+                    <form method="POST" action="{% url 'manual_subir' m.clave %}" enctype="multipart/form-data">
+                      {% csrf_token %}
+                      <input type="file" name="archivo" accept="application/pdf,.pdf" hidden onchange="subirManual(this)">
+                      <button type="button" class="ab ab-edit" onclick="this.form.archivo.click()"
+                        aria-label="{% if m.archivo %}Cambiar PDF{% else %}Subir PDF{% endif %}" title="{% if m.archivo %}Cambiar PDF{% else %}Subir PDF{% endif %}"><svg class="icon icon-sm" aria-hidden="true"><use href="#{% if m.archivo %}ic-refresh{% else %}ic-plus{% endif %}"/></svg></button>
+                    </form>
+                    {% else %}
+                    <button type="button" class="ab ab-edit btn-bloqueado" aria-label="Subir PDF" title="Subir PDF"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg></button>
+                    {% endif %}
+                    {% if m.archivo %}
+                    {% if niveles.eliminar %}
+                    <button type="button" class="ab ab-del" data-url="{% url 'manual_eliminar' m.clave %}" data-titulo="{{ m.titulo }}"
+                      onclick="eliminarManualBtn(this)" aria-label="Eliminar PDF" title="Eliminar PDF"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-trash"/></svg></button>
+                    {% else %}
+                    <button type="button" class="ab ab-del btn-bloqueado" aria-label="Eliminar PDF" title="Eliminar PDF"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-trash"/></svg></button>
+                    {% endif %}
+                    {% endif %}
+                  </div>
+                </td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+  </div>
+          <div class="tbl-footer"><span>{{ manuales|length }} manuales</span></div>
+        </div>
+      </div>
+</div>
 {% endif %}
 {% endblock %}
 
 {% block fuera_layout %}
+<div class="confirm-overlay" id="confirmManual">
+  <div class="confirm-box">
+    <div class="confirm-title">¿Eliminar el PDF?</div>
+    <div class="confirm-msg">Se quitará el PDF de <strong id="confirmManualTitulo"></strong>. Los usuarios dejarán de verlo hasta que subas otro.</div>
+    <form class="confirm-btns" method="POST" id="formEliminarManual">
+      {% csrf_token %}
+      <button type="button" class="btn-cancel" onclick="cerrar('confirmManual')">Cancelar</button>
+      <button type="submit" class="btn-confirm-ok">Sí, eliminar</button>
+    </form>
+  </div>
+</div>
 <div class="modal-overlay" id="ovNivel" onclick="cerrarFuera(event,'ovNivel')">
   <div class="modal modal-lg">
     <div class="modal-header">
@@ -500,6 +567,28 @@
   /* Escape, clic fuera, foco y bloqueo del fondo los gestiona app.js
      para todos los modales: un solo Escape cierra solo el modal activo. */
   function cerrarFuera(e,id){ if(e.target===document.getElementById(id)) cerrar(id); }
+  const MAX_MANUAL = 20 * 1024 * 1024;
+  function subirManual(input){
+    const archivo = input.files[0];
+    if(!archivo) return;
+    if(!archivo.name.toLowerCase().endsWith('.pdf')){
+      mostrarToast('Solo se permiten archivos PDF.', 'err');
+      input.value = '';
+      return;
+    }
+    if(archivo.size > MAX_MANUAL){
+      mostrarToast('El PDF pesa más de 20 MB.', 'err');
+      input.value = '';
+      return;
+    }
+    mostrarToast('Subiendo PDF…', 'info');
+    input.form.submit();
+  }
+  function eliminarManualBtn(btn){
+    document.getElementById('formEliminarManual').action = btn.dataset.url;
+    document.getElementById('confirmManualTitulo').textContent = btn.dataset.titulo;
+    abrir('confirmManual');
+  }
   function abrirNivel(){
     document.getElementById('tituloNivel').textContent = 'Nuevo Nivel de Acceso';
     const form = document.getElementById('formNivel');

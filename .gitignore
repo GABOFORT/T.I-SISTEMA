@@ -225,3 +225,6 @@ caddy/datos/
 logs/
 # Configuracion propia del servidor (IP y rutas internas)
 caddy/Caddyfile
+
+# Estructura de la base de produccion (solo la usan las pruebas locales)
+backend/esquema_produccion.sql

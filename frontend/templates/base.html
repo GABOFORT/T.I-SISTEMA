@@ -13,7 +13,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
-  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=50">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=55">
   {% block extra_css %}{% endblock %}
 </head>
 <body>
@@ -157,6 +157,11 @@
         <a href="{% url 'reservaciones' 'sala' %}" class="nav-item{% if ruta == 'reservaciones' and recurso == 'sala' %} active{% endif %}" data-label="Sala de juntas">
           <span class="n-icon"><svg class="icon" aria-hidden="true"><use href="#ic-building"/></svg></span><span>Sala de Juntas</span>
         </a>
+
+        <div class="nav-section-title">Ayuda</div>
+        <a href="{% url 'manuales_lista' %}" class="nav-item{% if ruta == 'manuales_lista' %} active{% endif %}" data-label="Manuales">
+          <span class="n-icon"><svg class="icon" aria-hidden="true"><use href="#ic-file"/></svg></span><span>Manuales</span>
+        </a>
       {% endif %}
     </nav>
 
@@ -165,7 +170,9 @@
         <div class="user-avatar" aria-hidden="true">{{ request.session.usuario_nombre|first|upper }}</div>
         <div class="user-details">
           <div class="u-name">{{ request.session.usuario_nombre }} {{ request.session.usuario_paterno }}</div>
-          <div class="u-role">{{ request.session.usuario_area|default:"Sin área asignada" }}</div>
+          {% with area=request.session.usuario_area|default:"Sin área asignada" puesto=request.session.usuario_puesto %}
+          <div class="u-role u-role-multilinea">{{ area }}{% if puesto %} - {{ puesto }}{% endif %}</div>
+          {% endwith %}
         </div>
       </div>
       <a href="{% url 'logout' %}" class="btn-logout">

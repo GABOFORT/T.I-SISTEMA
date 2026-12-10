@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+
+{% block titulo %}Manuales{% endblock %}
+{% block encabezado %}Manuales{% endblock %}
+
+{% block contenido %}
+      <div class="tbl-wrap tbl-cards">
+  <div class="tbl-scroll">
+    <table>
+          <thead><tr><th>Manual</th><th>Descripción</th><th>Actualizado</th><th class="tc">Ver</th></tr></thead>
+          <tbody>
+            {% for m in manuales %}
+            <tr>
+              <td class="cell-title txt-label" data-l="Manual">{{ m.titulo }}</td>
+              <td data-l="Descripción">{{ m.descripcion }}</td>
+              <td class="fecha-cell" data-l="Actualizado">{% if m.fecha %}{{ m.fecha|date:"d/m/Y" }}{% else %}—{% endif %}</td>
+              <td class="tc cell-actions" data-l="Ver">
+                {% if m.archivo %}
+                <div class="actions">
+                  <a class="ab ab-view" href="{% url 'manual_ver' m.clave %}" target="_blank" rel="noopener" aria-label="Ver manual" title="Ver manual"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-eye"/></svg></a>
+                </div>
+                {% else %}
+                <span class="txt-muted">Aún no disponible</span>
+                {% endif %}
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+  </div>
+      </div>
+{% endblock %}

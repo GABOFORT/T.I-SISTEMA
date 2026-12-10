@@ -1,6 +1,9 @@
+import hashlib
 import io
+import ipaddress
 import logging
 import os
+import subprocess
 import threading
 from collections import OrderedDict
 from functools import wraps
@@ -10,7 +13,7 @@ import re
 import secrets
 from django.shortcuts import render, redirect
 from django.contrib import messages
-from django.http import JsonResponse, HttpResponse
+from django.http import JsonResponse, HttpResponse, Http404
 from django.template.loader import render_to_string
 from django.urls import reverse
 from django.db import connection, transaction, IntegrityError
@@ -60,6 +63,26 @@ CATEGORIA_FALLA = {c['clave']: c for c in CATEGORIAS_FALLA}
 CAMPOS_OBLIGATORIOS_TICKET = ('titulo', 'area', 'dirigido_personal', 'categoria', 'descripcion')
 MAX_INTENTOS = 5
 BLOQUEO_MINUTOS = 15
+AVISO_CONFIDENCIALIDAD = {
+    'version': 1,
+    'titulo': 'Aviso General de Confidencialidad y Uso de Credenciales',
+    'parrafos': (
+        'Las credenciales de acceso entregadas para el uso del Sistema de Tickets y Servicios de TI '
+        'son de carácter personal e intransferible. Cada usuario es responsable de la custodia, '
+        'resguardo y uso adecuado de las mismas, quedando prohibida su divulgación, préstamo o '
+        'compartición con terceros.',
+        'El acceso a los sistemas institucionales deberá utilizarse exclusivamente para actividades '
+        'relacionadas con las funciones autorizadas por la organización y conforme a las políticas '
+        'internas vigentes.',
+        'Cualquier incidente relacionado con la pérdida, divulgación, uso indebido o posible compromiso '
+        'de las credenciales asignadas deberá ser reportado de manera inmediata al Área de Tecnologías '
+        'de la Información para su atención y seguimiento correspondiente.',
+        'La firma de recepción en el presente documento confirma la entrega de las credenciales de '
+        'acceso, la validación de acceso al sistema y la aceptación de las responsabilidades '
+        'anteriormente descritas.',
+    ),
+    'responsable': 'Área de Tecnologías de la Información',
+}
 
 
 def _contexto_sesion(request):
@@ -74,43 +97,69 @@ def _contexto_sesion(request):
     memoria = getattr(request, '_ctx_sesion', None)
     if memoria is not None:
         return memoria
-    ctx = {'valida': False, 'niveles': dict(NIVEL_MINIMO)}
+    ctx = {'valida': False, 'aviso_aceptado': False, 'niveles': dict(NIVEL_MINIMO)}
     usuario_id = request.session.get('usuario_id')
     if usuario_id:
         with connection.cursor() as cursor:
             cursor.execute("""
                 SELECT u.session_token, u.estatus,
                        n.consultar, n.crear, n.modificar,
-                       n.eliminar, n.exportar, n.importar
+                       n.eliminar, n.exportar, n.importar,
+                       EXISTS (SELECT 1 FROM aceptacion_aviso a
+                               WHERE a.fk_usuario = u.id_usuario AND a.version_aviso = %s)
                 FROM usuarios u
                 LEFT JOIN cat_roles r    ON r.id_rol = u.fk_rol AND r.estatus = 'ACT'
                 LEFT JOIN cat_permisos p ON p.id_permiso = r.fk_permisos AND p.estatus = 'ACT'
                 LEFT JOIN cat_nivel n    ON n.id_nivel = p.id_nivel AND n.estatus = 'ACT'
                 WHERE u.id_usuario = %s
-            """, [usuario_id])
+            """, [AVISO_CONFIDENCIALIDAD['version'], usuario_id])
             row = cursor.fetchone()
         guardado = request.session.get('session_token')
         if row and row[0] and guardado and secrets.compare_digest(row[0], guardado):
             ctx['valida'] = row[1] != 'INA'
+            ctx['aviso_aceptado'] = bool(row[8])
             if ctx['valida'] and row[2] is not None:
                 ctx['niveles'] = {c: int(v or 0) for c, v in zip(CLAVES_NIVEL, row[2:8])}
     request._ctx_sesion = ctx
     return ctx
 
 
+def _pide_json(request):
+    return (request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+            or 'application/json' in request.headers.get('Accept', ''))
+
+
+def _rechazo_de_sesion(request, exigir_aviso):
+    """Respuesta para la petición que no puede continuar, o None si puede."""
+    if not request.session.get('usuario_id'):
+        return redirect('login')
+    ctx = _contexto_sesion(request)
+    if not ctx['valida']:
+        request.session.flush()
+        if _pide_json(request):
+            return JsonResponse({'error': 'Tu sesión terminó.'}, status=401)
+        messages.error(request, 'Tu sesión terminó. Vuelve a iniciar sesión.')
+        return redirect('login')
+    if exigir_aviso and not ctx['aviso_aceptado']:
+        if _pide_json(request):
+            return JsonResponse({'error': 'Debes aceptar el aviso de confidencialidad.'}, status=403)
+        return redirect('aviso_confidencialidad')
+    return None
+
+
 def login_requerido(view_func):
+    """Sesión vigente y aviso de confidencialidad aceptado."""
     @wraps(view_func)
     def wrapper(request, *args, **kwargs):
-        if not request.session.get('usuario_id'):
-            return redirect('login')
-        if not _contexto_sesion(request)['valida']:
-            request.session.flush()
-            if request.headers.get('X-Requested-With') == 'XMLHttpRequest' or \
-               'application/json' in request.headers.get('Accept', ''):
-                return JsonResponse({'error': 'Tu sesión terminó.'}, status=401)
-            messages.error(request, 'Tu sesión terminó. Vuelve a iniciar sesión.')
-            return redirect('login')
-        return view_func(request, *args, **kwargs)
+        return _rechazo_de_sesion(request, True) or view_func(request, *args, **kwargs)
+    return wrapper
+
+
+def sesion_requerida(view_func):
+    """Sesión vigente sin exigir el aviso: solo para las vistas del propio aviso."""
+    @wraps(view_func)
+    def wrapper(request, *args, **kwargs):
+        return _rechazo_de_sesion(request, False) or view_func(request, *args, **kwargs)
     return wrapper
 
 def rol_requerido(*roles_permitidos):
@@ -517,9 +566,10 @@ def login_view(request):
                 return render(request, 'login.html')
             cursor.execute("""
                 SELECT u.id_usuario, u.nombre, u.apellido_paterno, u.apellido_materno,
-                       u.fk_rol, u.estatus, r.descripcion, u.area
+                       u.fk_rol, u.estatus, r.descripcion, u.area, p.nombre_puesto
                 FROM usuarios u
                 LEFT JOIN cat_roles r ON u.fk_rol = r.id_rol
+                LEFT JOIN cat_puestos p ON u.fk_puesto = p.id_puesto
                 WHERE u.username = %s AND u.password = %s
             """, [username, password])
             row = cursor.fetchone()
@@ -545,6 +595,7 @@ def login_view(request):
         request.session['usuario_rol']      = row[6] or 'Usuario'
         request.session['usuario_username'] = username
         request.session['usuario_area']     = row[7] or ''
+        request.session['usuario_puesto']   = row[8] or ''
         request.session['session_token']    = token
         with connection.cursor() as cursor:
             _bitacora(cursor, request, 'LOGIN', 'usuarios', row[0], 'Inicio de sesión')
@@ -568,6 +619,196 @@ def logout_view(request):
             _bitacora(cursor, request, 'LOGOUT', 'usuarios', usuario_id, 'Cierre de sesión')
     request.session.flush()
     return redirect('login')
+
+# --- Aviso de confidencialidad: se firma una vez por versión antes de usar el sistema ---
+
+NBTSTAT = r'C:\Windows\System32\nbtstat.exe'
+NBTSTAT_ESPERA = 3
+MAX_FIRMA_JSON = 200_000
+MAX_DATOS_EQUIPO = 4000
+CAMPOS_DATOS_EQUIPO = ('sistema', 'version_sistema', 'arquitectura', 'bits', 'modelo', 'navegador',
+                       'movil', 'nucleos', 'memoria_gb', 'pantalla', 'idioma', 'zona_horaria', 'tactil')
+
+
+def _texto_aviso():
+    aviso = AVISO_CONFIDENCIALIDAD
+    return '\n\n'.join((aviso['titulo'], *aviso['parrafos'], aviso['responsable']))
+
+
+def _equipo_en_red(ip):
+    """(nombre, MAC) que la propia máquina anuncia por NetBIOS. Solo para
+    direcciones de la red interna; None cuando no contesta (celulares,
+    equipos con el servicio bloqueado o servidor que no es Windows)."""
+    try:
+        direccion = ipaddress.ip_address(ip)
+    except ValueError:
+        return None, None
+    if os.name != 'nt' or not direccion.is_private or direccion.is_loopback:
+        return None, None
+    try:
+        salida = subprocess.run([NBTSTAT, '-A', str(direccion)], capture_output=True,
+                                timeout=NBTSTAT_ESPERA).stdout.decode('oem', 'replace')
+    except (OSError, subprocess.SubprocessError):
+        return None, None
+    nombre = (re.search(r'^\s*(\S+)\s+<20>', salida, re.M)
+              or re.search(r'^\s*(\S+)\s+<00>', salida, re.M))
+    mac = re.search(r'\b([0-9A-F]{2}(?:-[0-9A-F]{2}){5})\b', salida)
+    mac = mac.group(1) if mac and mac.group(1) != '00-00-00-00-00-00' else None
+    return (nombre.group(1)[:64] if nombre else None), mac
+
+
+def _datos_equipo(crudo):
+    """Lo que el navegador reporta de la máquina, limitado a campos conocidos."""
+    try:
+        datos = json_lib.loads((crudo or '{}')[:MAX_DATOS_EQUIPO])
+    except ValueError:
+        return {}
+    if not isinstance(datos, dict):
+        return {}
+    return {campo: str(datos[campo])[:120] for campo in CAMPOS_DATOS_EQUIPO
+            if datos.get(campo) not in (None, '')}
+
+
+def _firma_trazada(firma_json):
+    if not firma_json or len(firma_json) > MAX_FIRMA_JSON:
+        return False
+    try:
+        trazos = json_lib.loads(firma_json)
+    except ValueError:
+        return False
+    return isinstance(trazos, list) and any(isinstance(t, list) and t for t in trazos)
+
+
+def _aceptar_aviso(request):
+    firma_json = request.POST.get('firma_json', '').strip()
+    if request.POST.get('acepto') != '1' or not _firma_trazada(firma_json):
+        messages.error(request, 'Para continuar marca la casilla de aceptación y traza tu firma.')
+        return redirect('aviso_confidencialidad')
+    usuario_id = request.session.get('usuario_id')
+    ip = _ip(request)
+    nombre_equipo, mac_equipo = _equipo_en_red(ip)
+    texto = _texto_aviso()
+    with transaction.atomic(), connection.cursor() as cursor:
+        firma = json_lib.dumps(_firma_obj(cursor, usuario_id, firma_json))
+        cursor.execute("""
+            INSERT INTO aceptacion_aviso
+              (fk_usuario, version_aviso, huella_texto, texto_aceptado, firma, ip,
+               nombre_equipo, mac_equipo, navegador, datos_equipo, fecha)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+            ON CONFLICT (fk_usuario, version_aviso) DO NOTHING
+        """, [usuario_id, AVISO_CONFIDENCIALIDAD['version'],
+              hashlib.sha256(texto.encode('utf-8')).hexdigest(), texto, firma, ip[:45],
+              nombre_equipo, mac_equipo, request.headers.get('User-Agent', '')[:500],
+              json_lib.dumps(_datos_equipo(request.POST.get('datos_equipo'))), datetime.now()])
+        if cursor.rowcount:
+            _bitacora(cursor, request, 'ACEPTA_AVISO', 'aceptacion_aviso', usuario_id,
+                      f'Versión {AVISO_CONFIDENCIALIDAD["version"]} desde {ip} {nombre_equipo or ""}')
+    return redirect('dashboard')
+
+
+@sesion_requerida
+def aviso_confidencialidad(request):
+    if _contexto_sesion(request)['aviso_aceptado']:
+        return redirect('dashboard')
+    if request.method == 'POST':
+        return _aceptar_aviso(request)
+    return render(request, 'aviso_confidencialidad.html', {
+        'aviso': AVISO_CONFIDENCIALIDAD,
+        'nombre_usuario': _nombre_completo(request.session.get('usuario_nombre'),
+                                           request.session.get('usuario_paterno'),
+                                           request.session.get('usuario_materno')),
+    })
+
+
+def _json_de_bd(valor):
+    """Las columnas jsonb llegan como texto por el cursor de Django."""
+    if isinstance(valor, str):
+        valor = json_lib.loads(valor)
+    return valor if isinstance(valor, dict) else {}
+
+
+def _sistema_legible(datos):
+    """Windows 11 se reporta como Windows con platformVersion 13 o mayor."""
+    sistema, version = datos.get('sistema', ''), datos.get('version_sistema', '')
+    if sistema == 'Windows' and version.split('.')[0].isdigit():
+        return 'Windows 11' if int(version.split('.')[0]) >= 13 else 'Windows 10 o anterior'
+    return ' '.join(p for p in (sistema, version) if p)
+
+
+def _constancia_aviso(id_usuario):
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT a.id_aceptacion, a.version_aviso, a.huella_texto, a.texto_aceptado, a.firma,
+                   a.ip, a.nombre_equipo, a.mac_equipo, a.navegador, a.datos_equipo, a.fecha,
+                   u.username, u.nombre, u.apellido_paterno, u.apellido_materno, u.area,
+                   p.nombre_puesto
+            FROM aceptacion_aviso a
+            JOIN usuarios u ON u.id_usuario = a.fk_usuario
+            LEFT JOIN cat_puestos p ON p.id_puesto = u.fk_puesto
+            WHERE a.fk_usuario = %s
+            ORDER BY a.version_aviso DESC
+            LIMIT 1
+        """, [id_usuario])
+        return cursor.fetchone()
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('consultar')
+def usuario_constancia_aviso(request, id_usuario):
+    fila = _constancia_aviso(id_usuario)
+    if not fila:
+        messages.error(request, 'Este usuario todavía no ha firmado el aviso de confidencialidad.')
+        return redirect('usuarios_lista')
+    (id_aceptacion, version, huella, texto, firma, ip, nombre_equipo, mac, navegador,
+     datos, fecha, username, nombre, paterno, materno, area, puesto) = fila
+    datos = _json_de_bd(datos)
+    parrafos = texto.split('\n\n')
+    return render(request, 'usuarios/constancia_aviso.html', {
+        'id_usuario': id_usuario,
+        'id_aceptacion': id_aceptacion,
+        'titulo': parrafos[0],
+        'parrafos': parrafos[1:-1],
+        'responsable': parrafos[-1],
+        'version': version,
+        'huella': huella,
+        'fecha': fecha,
+        'usuario': {'nombre': _nombre_completo(nombre, paterno, materno), 'username': username,
+                    'area': area, 'puesto': puesto},
+        'equipo': {**datos, 'ip': ip, 'nombre': nombre_equipo, 'mac': mac,
+                   'navegador_completo': navegador, 'sistema': _sistema_legible(datos)},
+        'firma_json': json_lib.dumps(_json_de_bd(firma).get('firma', [])),
+    })
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('exportar')
+def usuario_constancia_aviso_pdf(request, id_usuario):
+    from django.conf import settings
+    from django.template.loader import get_template
+    fila = _constancia_aviso(id_usuario)
+    if not fila:
+        messages.error(request, 'Este usuario todavía no ha firmado el aviso de confidencialidad.')
+        return redirect('usuarios_lista')
+    mtime = os.path.getmtime(get_template('usuarios/constancia_aviso.html').origin.name)
+    clave = ('aviso', str(id_usuario), fila[0], mtime)
+    pdf_bytes = _pdf_leer(clave)
+    if pdf_bytes is None:
+        origen = request.build_absolute_uri('/')
+        url = request.build_absolute_uri(reverse('usuario_constancia_aviso', args=[id_usuario]))
+        try:
+            pdf_bytes = _generar_pdf(url, settings.SESSION_COOKIE_NAME,
+                                      request.COOKIES.get(settings.SESSION_COOKIE_NAME), origen)
+        except Exception:
+            log.exception('fallo al generar el PDF')
+            messages.error(request, 'No se pudo generar el PDF, inténtalo de nuevo.')
+            return redirect('usuario_constancia_aviso', id_usuario=id_usuario)
+        _pdf_guardar(clave, pdf_bytes)
+    response = HttpResponse(pdf_bytes, content_type='application/pdf')
+    response['Content-Disposition'] = f'attachment; filename="constancia-aviso-{fila[11]}.pdf"'
+    response['Cache-Control'] = 'no-store'
+    return response
 
 DIAS_VENTANA = 90
 TOPE_FILAS = 1000
@@ -3096,6 +3337,11 @@ def notificaciones_marcar_todas(request):
     return JsonResponse({'ok': True})
 
 RECURSOS_RESERVA = {'proyector': 'PROYECTOR', 'sala': 'SALA'}
+ROLES_RESERVACIONES = ('ti1', 'SAL01')
+
+
+def _administra_reservaciones(request):
+    return request.session.get('usuario_rol_id') in ROLES_RESERVACIONES
 NOMBRES_RECURSO = {'PROYECTOR': 'Proyector', 'SALA': 'Sala de Juntas'}
 TIPOS_RECURSO = {
     'proyector': ['Proyector', 'Sala de usos múltiples'],
@@ -3121,6 +3367,7 @@ def reservaciones_vista(request, recurso):
         'recurso_slug': recurso,
         'recurso_codigo': codigo,
         'recurso_nombre': NOMBRES_RECURSO[codigo],
+        'administra_reservaciones': _administra_reservaciones(request),
     }
     return render(request, 'reservaciones/calendario.html', ctx)
 
@@ -3201,14 +3448,10 @@ def reservacion_guardar(request):
         return JsonResponse({'error': 'No puedes apartar una fecha u hora que ya pasó.'}, status=400)
     usuario_id = request.session.get('usuario_id')
     with transaction.atomic(), connection.cursor() as cursor:
-        # Sin este bloqueo, dos personas que confirman a la vez cuentan cero
-        # coincidencias las dos e insertan las dos: la sala queda apartada dos
-        # veces. El candado se toma sobre las reservas de ese recurso y ese dia.
-        cursor.execute("""
-            SELECT 1 FROM reservaciones
-            WHERE recurso = %s AND fecha = %s AND estatus IN ('PEN', 'APR')
-            FOR UPDATE
-        """, [codigo, fecha])
+        # Sin este candado, dos personas que confirman a la vez cuentan cero
+        # coincidencias las dos e insertan las dos. Es por recurso y dia y existe
+        # aunque ese dia aun no haya reservas; se libera al cerrar la transaccion.
+        cursor.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", [f'reserva:{codigo}:{fecha}'])
         filtro_tipo = " AND tipo_recurso = %s" if codigo == 'SALA' else ""
         params = [codigo, fecha, hora_fin, hora_inicio]
         if codigo == 'SALA':
@@ -3232,9 +3475,10 @@ def reservacion_guardar(request):
         mensaje = (f"{solicitante} solicita {tipo_recurso} el "
                    f"{fecha.strftime('%d/%m/%Y')} de {hora_inicio.strftime('%H:%M')} "
                    f"a {hora_fin.strftime('%H:%M')}")
-        cursor.execute("SELECT id_usuario FROM usuarios WHERE fk_rol = 'ti1' AND estatus != 'INA'")
-        for (ti_id,) in cursor.fetchall():
-            _crear_notificacion(cursor, ti_id, id_reservacion, 'RESERVA', mensaje[:200])
+        cursor.execute("SELECT id_usuario FROM usuarios WHERE fk_rol = ANY(%s) AND estatus != 'INA'",
+                       [list(ROLES_RESERVACIONES)])
+        for (administrador_id,) in cursor.fetchall():
+            _crear_notificacion(cursor, administrador_id, id_reservacion, 'RESERVA', mensaje[:200])
     return JsonResponse({'ok': True, 'id': id_reservacion})
 
 @login_requerido
@@ -3242,8 +3486,8 @@ def reservacion_guardar(request):
 def reservacion_responder(request, id_reservacion):
     if request.method != 'POST':
         return JsonResponse({'error': 'Método no permitido'}, status=405)
-    if request.session.get('usuario_rol_id') != 'ti1':
-        return JsonResponse({'error': 'Solo T.I. puede autorizar o rechazar.'}, status=403)
+    if not _administra_reservaciones(request):
+        return JsonResponse({'error': 'No tienes permiso para autorizar o rechazar reservaciones.'}, status=403)
     accion = request.POST.get('accion', '')
     motivo = request.POST.get('motivo', '').strip()
     if accion not in ('APR', 'REC', 'CAN'):
@@ -3274,7 +3518,7 @@ def reservacion_responder(request, id_reservacion):
         if accion == 'APR':
             mensaje = f"Tu reservación de {nombre_recurso} {rango} fue AUTORIZADA."
         elif accion == 'CAN':
-            mensaje = f"T.I. canceló tu reservación de {nombre_recurso} {rango}: {motivo}"
+            mensaje = f"Se canceló tu reservación de {nombre_recurso} {rango}: {motivo}"
         else:
             mensaje = f"Tu reservación de {nombre_recurso} {rango} fue rechazada: {motivo}"
         _crear_notificacion(cursor, row[1], id_reservacion, 'RESERVA', mensaje[:200])
@@ -3765,12 +4009,13 @@ def _usuarios_y_stats(request):
                    u.nombre, u.apellido_paterno, u.apellido_materno,
                    u.telefono, u.estatus, u.fecha_creacion,
                    u.fecha_modificacion, u.fk_rol, r.descripcion,
-                   u.fk_puesto, p.nombre_puesto
+                   u.fk_puesto, p.nombre_puesto, a.fecha, u.area
             FROM usuarios u
             LEFT JOIN cat_roles r ON u.fk_rol = r.id_rol
             LEFT JOIN cat_puestos p ON u.fk_puesto = p.id_puesto
+            LEFT JOIN aceptacion_aviso a ON a.fk_usuario = u.id_usuario AND a.version_aviso = %s
             ORDER BY u.fecha_creacion DESC
-        """)
+        """, [AVISO_CONFIDENCIALIDAD['version']])
         usuarios = cursor.fetchall()
     return usuarios, {
         'total':     s[0] or 0,
@@ -3802,6 +4047,7 @@ def usuarios_lista(request):
         'usuarios': usuarios,
         'roles': roles,
         'puestos': puestos,
+        'areas': sorted({u[16] for u in usuarios if u[16]}),
     })
 
 
@@ -3944,7 +4190,7 @@ def configuracion_vista(request):
     if not _niveles_sesion(request).get('consultar'):
         return render(request, 'configuracion/lista.html', {
             'lista_niveles': [], 'permisos': [], 'roles': [],
-            'historial': [], 'accesos': [],
+            'historial': [], 'accesos': [], 'manuales': [],
         })
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -4005,8 +4251,137 @@ def configuracion_vista(request):
     ctx = {
         'lista_niveles': niveles, 'permisos': permisos, 'roles': roles,
         'historial': historial, 'accesos': accesos,
+        'manuales': _manuales_visibles(request),
     }
     return render(request, 'configuracion/lista.html', ctx)
+
+MANUALES = OrderedDict([
+    ('usuario', {'titulo': 'Manual de Usuario', 'roles': None,
+                 'descripcion': 'Cómo levantar tickets, darles seguimiento y usar los servicios del sistema.'}),
+    ('ti',      {'titulo': 'Manual de T.I.', 'roles': ('ti1',),
+                 'descripcion': 'Operación completa del sistema para el área de T.I.'}),
+    ('sala',    {'titulo': 'Manual de Sala de Juntas', 'roles': ROLES_RESERVACIONES,
+                 'descripcion': 'Cómo apartar, autorizar y administrar el proyector y las salas.'}),
+])
+MAX_MANUAL = 20 * 1024 * 1024
+
+
+def _manual_permitido(request, clave):
+    manual = MANUALES.get(clave)
+    return manual is not None and (
+        manual['roles'] is None or request.session.get('usuario_rol_id') in manual['roles'])
+
+
+def _manuales_visibles(request):
+    """Catálogo de manuales con los datos del PDF subido, sin el archivo."""
+    with connection.cursor() as cursor:
+        cursor.execute("""
+            SELECT m.clave, m.nombre_archivo, m.tamano, m.fecha, u.nombre, u.apellido_paterno
+            FROM manuales m
+            LEFT JOIN usuarios u ON u.id_usuario = m.fk_usuario
+        """)
+        subidos = {r[0]: r[1:] for r in cursor.fetchall()}
+    lista = []
+    for clave, manual in MANUALES.items():
+        if not _manual_permitido(request, clave):
+            continue
+        fila = subidos.get(clave)
+        lista.append({
+            'clave': clave, **manual,
+            'archivo': fila[0] if fila else None,
+            'tamano': fila[1] if fila else 0,
+            'fecha': fila[2] if fila else None,
+            'subido_por': ' '.join(p for p in fila[3:5] if p) if fila else '',
+        })
+    return lista
+
+
+def _leer_pdf(archivo):
+    """Devuelve (bytes, error). Igual que _leer_foto: valida peso y firma
+    binaria real, no solo la extensión que manda el navegador."""
+    if not archivo:
+        return None, 'Selecciona un archivo PDF.'
+    if not archivo.name.lower().endswith('.pdf'):
+        return None, f'El archivo "{archivo.name}" no es un PDF.'
+    if archivo.size > MAX_MANUAL:
+        return None, f'El archivo "{archivo.name}" pesa más de 20 MB.'
+    datos = archivo.read()
+    if b'%PDF-' not in datos[:1024]:
+        return None, f'El archivo "{archivo.name}" no es un PDF válido.'
+    return datos, None
+
+
+@login_requerido
+@nivel_requerido('consultar')
+def manuales_lista(request):
+    return render(request, 'manuales/lista.html', {'manuales': _manuales_visibles(request)})
+
+
+@login_requerido
+@nivel_requerido('consultar')
+def manual_ver(request, clave):
+    if not _manual_permitido(request, clave):
+        raise Http404
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT archivo FROM manuales WHERE clave = %s", [clave])
+        row = cursor.fetchone()
+    if not row:
+        raise Http404
+    response = HttpResponse(bytes(row[0]), content_type='application/pdf')
+    response['Content-Disposition'] = f'inline; filename="manual-{clave}.pdf"'
+    response['Cache-Control'] = 'private, no-store'
+    return response
+
+
+@login_requerido
+@rol_requerido('ti1')
+def manual_subir(request, clave):
+    if request.method != 'POST' or clave not in MANUALES:
+        return redirect('configuracion')
+    titulo = MANUALES[clave]['titulo']
+    with connection.cursor() as cursor:
+        cursor.execute("SELECT 1 FROM manuales WHERE clave = %s", [clave])
+        existe = cursor.fetchone() is not None
+    if not _niveles_sesion(request).get('modificar' if existe else 'crear'):
+        messages.error(request, 'Sin nivel de acceso.')
+        return redirect('configuracion')
+    archivo = request.FILES.get('archivo')
+    datos, error = _leer_pdf(archivo)
+    if error:
+        messages.error(request, error)
+        return redirect('configuracion')
+    nombre = os.path.basename(archivo.name)[:150]
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("""
+            INSERT INTO manuales (clave, archivo, nombre_archivo, tamano, fk_usuario, fecha)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (clave) DO UPDATE SET
+                archivo = EXCLUDED.archivo, nombre_archivo = EXCLUDED.nombre_archivo,
+                tamano = EXCLUDED.tamano, fk_usuario = EXCLUDED.fk_usuario, fecha = EXCLUDED.fecha
+        """, [clave, datos, nombre, len(datos), request.session.get('usuario_id'), datetime.now()])
+        _bitacora(cursor, request, 'MODIFICA' if existe else 'ALTA', 'manuales', clave,
+                  f'{titulo} | {nombre} | {len(datos)} bytes')
+    messages.success(request, f'{titulo} {"actualizado" if existe else "subido"} correctamente.')
+    return redirect('configuracion')
+
+
+@login_requerido
+@rol_requerido('ti1')
+@nivel_requerido('eliminar')
+def manual_eliminar(request, clave):
+    if request.method != 'POST' or clave not in MANUALES:
+        return redirect('configuracion')
+    titulo = MANUALES[clave]['titulo']
+    with transaction.atomic(), connection.cursor() as cursor:
+        cursor.execute("DELETE FROM manuales WHERE clave = %s RETURNING nombre_archivo", [clave])
+        row = cursor.fetchone()
+        if row:
+            _bitacora(cursor, request, 'ELIMINA', 'manuales', clave, f'{titulo} | {row[0]}')
+    if row:
+        messages.success(request, f'{titulo} eliminado correctamente.')
+    else:
+        messages.error(request, f'{titulo} no tiene un PDF cargado.')
+    return redirect('configuracion')
 
 @login_requerido
 @rol_requerido('ti1')

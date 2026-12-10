@@ -1,0 +1,139 @@
+{% load static %}<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>{{ aviso.titulo }} — T.I Sistema</title>
+
+  <script src="{% static 'js/theme.js' %}?v=3"></script>
+
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%232f6fe0'/%3E%3Cg fill='none' stroke='%23fff' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='8' y='8' width='16' height='7' rx='1.5'/%3E%3Crect x='8' y='18' width='16' height='7' rx='1.5'/%3E%3Cpath d='M11.5 11.5h.01M11.5 21.5h.01'/%3E%3C/g%3E%3C/svg%3E">
+
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap">
+  <link rel="stylesheet" href="{% static 'css/style.css' %}?v=55">
+</head>
+<body>
+  <div class="login-bg">
+    <main class="login-card aviso-card">
+      <div class="login-logo aviso-logo">
+        <div class="brand-logo">
+          <img src="{% static 'img/CECSA.png' %}" alt="CECSA — Cómputo y Electrónica de Coatzacoalcos" width="405" height="196">
+        </div>
+      </div>
+      <h1 class="aviso-titulo">{{ aviso.titulo }}</h1>
+      <p class="aviso-sub">Antes de usar el sistema, lee el aviso completo, acéptalo y fírmalo. Solo se solicita una vez.</p>
+
+      {% if messages %}
+        {% for msg in messages %}
+          <div class="alert-error" role="alert">
+            <svg class="icon icon-sm" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0Z"/><path d="M12 9v4M12 17h.01"/></svg>
+            <span>{{ msg }}</span>
+          </div>
+        {% endfor %}
+      {% endif %}
+
+      <div class="aviso-texto" id="avisoTexto" tabindex="0" aria-label="Texto del aviso">
+        {% for parrafo in aviso.parrafos %}<p>{{ parrafo }}</p>{% endfor %}
+        <p class="aviso-responsable">{{ aviso.responsable }}</p>
+      </div>
+      <p class="aviso-pista" id="avisoPista">Desplázate hasta el final del aviso para poder aceptarlo.</p>
+
+      <form method="POST" id="avisoForm" novalidate>
+        {% csrf_token %}
+        <input type="hidden" name="firma_json" id="firmaJson">
+        <input type="hidden" name="datos_equipo" id="datosEquipo">
+
+        <label class="perm-chk-item aviso-acepto">
+          <input type="checkbox" name="acepto" value="1" id="chkAcepto" disabled>
+          <span class="perm-chk-label">He leído el aviso y acepto las responsabilidades descritas.</span>
+        </label>
+
+        <div class="firma-card">
+          <div class="firma-card-head">
+            <div class="bloque-titulo" style="margin:0">Firma de recepción</div>
+            <span class="txt-caption">Obligatoria</span>
+          </div>
+          <div class="firma-wrap" id="firmaWrap">
+            <canvas id="canvasFirma" class="firma-canvas"></canvas>
+          </div>
+          <p class="firma-nota">{{ nombre_usuario }}</p>
+          <button type="button" class="btn-limpiar-firma" onclick="limpiarFirma()">Limpiar firma</button>
+        </div>
+
+        <button type="submit" class="btn-login" id="btnAceptar" disabled>Aceptar y firmar</button>
+      </form>
+
+      <p class="login-help"><a href="{% url 'logout' %}">Cerrar sesión</a></p>
+    </main>
+  </div>
+
+<script src="{% static 'js/app.js' %}?v=7"></script>
+<script>
+  (function () {
+    var texto = document.getElementById('avisoTexto');
+    var chk = document.getElementById('chkAcepto');
+    var btn = document.getElementById('btnAceptar');
+    var trazos = crearFirma('canvasFirma', 'firmaWrap');
+
+    function actualizarBoton() {
+      btn.disabled = !(chk.checked && trazos.length > 0);
+    }
+    function marcarLeido() {
+      if (texto.scrollTop + texto.clientHeight < texto.scrollHeight - 8) return;
+      chk.disabled = false;
+      document.getElementById('avisoPista').hidden = true;
+    }
+    window.limpiarFirma = function () { trazos.limpiar(); actualizarBoton(); };
+
+    texto.addEventListener('scroll', marcarLeido);
+    chk.addEventListener('change', actualizarBoton);
+    document.addEventListener('pointerup', actualizarBoton);
+    marcarLeido();
+
+    function datosNavegador() {
+      var n = navigator;
+      var datos = {
+        sistema: n.platform || '',
+        nucleos: n.hardwareConcurrency || '',
+        memoria_gb: n.deviceMemory || '',
+        pantalla: screen.width + 'x' + screen.height,
+        idioma: n.language || '',
+        zona_horaria: Intl.DateTimeFormat().resolvedOptions().timeZone || '',
+        tactil: n.maxTouchPoints > 0 ? 'Sí' : 'No'
+      };
+      if (!n.userAgentData || !n.userAgentData.getHighEntropyValues) return Promise.resolve(datos);
+      return n.userAgentData.getHighEntropyValues(
+        ['platform', 'platformVersion', 'architecture', 'bitness', 'model', 'fullVersionList']
+      ).then(function (ua) {
+        var marca = (ua.fullVersionList || []).filter(function (b) { return !/Not.?A.?Brand|Chromium/i.test(b.brand); })[0];
+        datos.sistema = ua.platform || datos.sistema;
+        datos.version_sistema = ua.platformVersion || '';
+        datos.arquitectura = ua.architecture || '';
+        datos.bits = ua.bitness || '';
+        datos.modelo = ua.model || '';
+        datos.movil = n.userAgentData.mobile ? 'Sí' : 'No';
+        if (marca) datos.navegador = marca.brand + ' ' + marca.version;
+        return datos;
+      }).catch(function () { return datos; });
+    }
+
+    var enviando = false;
+    document.getElementById('avisoForm').addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (enviando || btn.disabled) return;
+      enviando = true;
+      btn.classList.add('is-loading');
+      var form = this;
+      document.getElementById('firmaJson').value = JSON.stringify(trazos);
+      datosNavegador().then(function (datos) {
+        document.getElementById('datosEquipo').value = JSON.stringify(datos);
+        form.submit();
+      });
+    });
+  })();
+</script>
+</body>
+</html>

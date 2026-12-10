@@ -116,7 +116,7 @@
 {% block extra_js %}
 <script>
   const RECURSO = "{{ recurso_slug|escapejs }}";
-  const ES_TI = "{{ rol_id|escapejs }}" === "ti1";
+  const ADMINISTRA = {{ administra_reservaciones|yesno:"true,false" }};
   const TIPOS = RECURSO === 'proyector'
     ? ['Proyector', 'Sala de usos múltiples']
     : ['Sala de juntas', 'Sala de usos múltiples', 'Gerencia'];
@@ -291,18 +291,18 @@
           + r.solicitante + (r.area ? ' · ' + r.area : '') + (r.es_propia ? ' (tuya)' : ''));
         const motivoHtml = r.motivo ? `<span class="reserva-motivo">“${esc(r.motivo)}”</span>` : '';
         let acciones = '';
-        if(ES_TI && r.estatus === 'PEN' && !NIVELES.modificar){
+        if(ADMINISTRA && r.estatus === 'PEN' && !NIVELES.modificar){
           acciones = `
           <div class="res-acciones">
             <button type="button" class="btn-mini btn-aut btn-bloqueado"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-check"/></svg> Autorizar</button>
             <button type="button" class="btn-mini btn-rec btn-bloqueado"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Rechazar</button>
           </div>`;
-        } else if(ES_TI && r.estatus === 'APR' && !NIVELES.modificar){
+        } else if(ADMINISTRA && r.estatus === 'APR' && !NIVELES.modificar){
           acciones = `
           <div class="res-acciones">
             <button type="button" class="btn-mini btn-rec btn-bloqueado"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Cancelar</button>
           </div>`;
-        } else if(ES_TI && r.estatus === 'PEN'){
+        } else if(ADMINISTRA && r.estatus === 'PEN'){
           acciones = `
           <div class="res-acciones">
             <button class="btn-mini btn-aut" onclick="responder('${r.id}','APR')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-check"/></svg> Autorizar</button>
@@ -312,7 +312,7 @@
             <textarea rows="2" maxlength="290" id="motivo-${r.id}" placeholder="Motivo del rechazo (obligatorio)..."></textarea>
             <button class="btn-mini btn-rec" onclick="responder('${r.id}','REC')">Confirmar rechazo</button>
           </div>`;
-        } else if(ES_TI && r.estatus === 'APR'){
+        } else if(ADMINISTRA && r.estatus === 'APR'){
           acciones = `
           <div class="res-acciones">
             <button class="btn-mini btn-rec" onclick="toggleRechazo('${r.id}')"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-x"/></svg> Cancelar</button>
@@ -462,7 +462,7 @@
         return;
       }
       cerrarModalDia();
-      mostrarToast('Horario apartado. Queda en espera de autorización de T.I.', 'ok');
+      mostrarToast('Horario apartado. Queda en espera de autorización.', 'ok');
       cargarMes();
     }catch(e){
       mostrarAviso('mdError', 'Error de conexión, inténtalo de nuevo.');

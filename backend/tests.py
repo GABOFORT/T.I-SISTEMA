@@ -3,130 +3,32 @@
 Corren sobre la base de prueba que Django crea y destruye sola
 (`python manage.py test backend`). Nunca tocan Sistema-Ticket.
 
-Como el sistema usa SQL crudo sin modelos, cada prueba levanta su propio
-esquema mínimo en setUpClass y lo tira al terminar.
+Como el sistema usa SQL crudo sin modelos, cada clase levanta en setUpClass la
+estructura real de producción (esquema_produccion.sql: solo estructura, sin datos).
+Si cambia la base de producción, se vuelve a exportar con:
+  pg_dump --schema-only --no-owner --no-privileges --no-comments Sistema-Ticket
+quitando las líneas SET, set_config, los comentarios y las que empiezan con barra invertida.
 """
+from pathlib import Path
+
 from django.conf import settings
 from django.test import Client, TestCase
 from django.db import connection
 
-ESQUEMA = """
-CREATE TABLE cat_nivel (
-    id_nivel varchar(5) PRIMARY KEY, descripcion varchar(100), estatus varchar(3),
-    consultar smallint, crear smallint, modificar smallint,
-    eliminar smallint, exportar smallint, importar smallint);
-CREATE TABLE cat_permisos (
-    id_permiso varchar(5) PRIMARY KEY, descripcion varchar(100),
-    estatus varchar(3), id_nivel varchar(5));
-CREATE TABLE cat_roles (
-    id_rol varchar(5) PRIMARY KEY, descripcion varchar(100),
-    estatus varchar(3), fk_permisos varchar(5));
-CREATE TABLE cat_puestos (
-    id_puesto varchar(5) PRIMARY KEY, nombre_puesto varchar(100),
-    estatus varchar(3), fecha_creacion timestamp, fecha_modificacion timestamp);
-CREATE TABLE usuarios (
-    id_usuario varchar(5) PRIMARY KEY, username varchar(100) NOT NULL,
-    password varchar(100) NOT NULL, email varchar(200), nombre varchar(100),
-    apellido_paterno varchar(100), apellido_materno varchar(100),
-    telefono varchar(20), estatus varchar(3), fecha_creacion timestamp,
-    fecha_modificacion timestamp, fk_rol varchar(5), area varchar(100),
-    fk_puesto varchar(5), session_token varchar(64));
-CREATE UNIQUE INDEX uq_usuarios_username ON usuarios (LOWER(username));
-CREATE TABLE cat_equipos (
-    id_equipo varchar(6) PRIMARY KEY, nombre_equipo varchar(30),
-    tipo_equipo varchar(50), marca varchar(100), modelo varchar(100),
-    numero_serie_equipo varchar(100), estatus varchar(3),
-    observacion_equipo varchar(500), nota_equipo varchar(500),
-    fecha_creacion timestamp, fecha_modificacion timestamp,
-    bateria_integrada boolean, numero_serie_bateria varchar(100),
-    numero_serie_cargador varchar(100), procesador varchar(100), ram varchar(20),
-    almacenamiento varchar(50), sistema_operativo varchar(100),
-    version_office varchar(100), usuario_asignado varchar(200),
-    area_asignada varchar(100), fecha_asignacion timestamp,
-    fk_usuario_asignado varchar(5));
-CREATE SEQUENCE sec_ticket_usuario START 100;
-CREATE TABLE ticket_usuario (
-    id_ticket varchar(5) PRIMARY KEY DEFAULT nextval('sec_ticket_usuario'), titulo varchar(200), area varchar(100),
-    dirigido_personal varchar(100), descripcion varchar(1000),
-    observacion_opcional varchar(1000), estatus_usuario boolean,
-    fk_usuario varchar(5), fecha_creacion timestamp, fecha_cierre timestamp,
-    fk_equipo varchar(6), fk_nombre_equipo varchar(30), estatus varchar(3),
-    foto1 bytea, foto2 bytea, foto3 bytea, foto4 bytea,
-    motivo_cancelacion varchar(300), fecha_cancelacion timestamp,
-    fk_usuario_cancelo varchar(5), categoria varchar(20) NOT NULL DEFAULT 'EQUIPO');
-CREATE TABLE seguimiento_ticket (
-    id_atencion serial, fk_ticket varchar(5), fk_usuario_ti varchar(5),
-    diagnostico varchar(1000), solucion varchar(1000), observacion varchar(1000),
-    imagen_1 bytea, imagen_2 bytea, imagen_3 bytea, imagen_4 bytea,
-    firma_ti jsonb, firma_usuario jsonb, estatus_firmas varchar(3),
-    fecha_creacion_atencion timestamp, fecha_cierre_atencion timestamp,
-    fk_equipo varchar(6), fk_nombre_equipo varchar(30), tipo_ticket varchar(20),
-    lugar_actividad varchar(20), es_mantenimiento boolean DEFAULT false,
-    es_respaldo boolean DEFAULT false, es_cambio_pieza boolean DEFAULT false,
-    numero_atencion smallint DEFAULT 1, motivo_reapertura varchar(300),
-    fk_usuario_reabrio varchar(5), fecha_reapertura timestamp);
-CREATE TABLE atencion_respaldo (
-    id_respaldo serial PRIMARY KEY, fk_ticket varchar(5), fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(30), tipo_solicitud varchar(50),
-    tipo_fuente_datos varchar(100), ruta_unidad_compartida varchar(300),
-    archivos_respaldar varchar(300), nombre_servidor varchar(100),
-    sistema_operativo varchar(100), ip_servidor varchar(50), tipo_backup varchar(50),
-    observaciones_politica varchar(300), total_gb_respaldar varchar(50),
-    total_gb_crecimiento varchar(50), periodicidad varchar(50),
-    nivel_backup varchar(50), agenda varchar(50), horario varchar(50),
-    retencion_dias varchar(50), firma_ti jsonb, firma_usuario jsonb,
-    estatus_firmas varchar(10), fecha_creacion timestamp, fecha_cierre timestamp,
-    fk_usuario_solicitante varchar(5));
-CREATE TABLE atencion_cambio_pieza (
-    id_cambio serial PRIMARY KEY, fk_ticket varchar(5), fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(30), fecha_cambio date,
-    origen varchar(30), estatus varchar(10), firma_ti jsonb, firma_usuario jsonb,
-    fecha_creacion timestamp, fecha_cierre timestamp);
-CREATE TABLE atencion_cambio_pieza_detalle (
-    id_detalle serial PRIMARY KEY, fk_cambio integer, tipo varchar(10),
-    cantidad integer, descripcion varchar(200), marca varchar(100),
-    modelo varchar(100), numero_serie varchar(100));
-CREATE TABLE atencion_mantenimiento_independiente (
-    id_mantenimiento serial PRIMARY KEY, fk_usuario_ti varchar(5),
-    fk_equipo varchar(6), fk_nombre_equipo varchar(30), lugar_actividad varchar(100),
-    descripcion varchar(1000), observaciones varchar(1000),
-    hallazgo_pieza_pendiente varchar(300), fk_cambio_generado integer,
-    firma_ti jsonb, firma_usuario jsonb, estatus_firmas varchar(10),
-    fecha_creacion timestamp, fecha_cierre timestamp);
-CREATE TABLE notificaciones (
-    id_notificacion serial PRIMARY KEY, fk_usuario varchar(5), fk_ticket varchar(5),
-    tipo varchar(30), mensaje varchar(300), leida boolean, fecha_creacion timestamp);
-CREATE TABLE reservaciones (
-    id_reservacion serial PRIMARY KEY, recurso varchar(10), fk_usuario varchar(5),
-    fecha date, hora_inicio time, hora_fin time, duracion_min integer,
-    estatus varchar(3), fecha_creacion timestamp, motivo_rechazo varchar(300),
-    fk_ti_respondio varchar(5), fecha_respuesta timestamp,
-    tipo_recurso varchar(40), motivo varchar(300));
-CREATE TABLE reporte_actividades (
-    id_actividad serial PRIMARY KEY, actividad varchar(200), descripcion varchar(500),
-    fecha_actividad date, observaciones varchar(300), fk_usuario_ti varchar(5),
-    origen_tipo varchar(30), origen_id varchar(50), fecha_creacion timestamp);
-CREATE TABLE config_general (clave varchar(50) PRIMARY KEY, valor varchar(300));
-CREATE TABLE bitacora (
-    id_bitacora bigserial PRIMARY KEY, fk_usuario varchar(5), accion varchar(30) NOT NULL,
-    tabla_afectada varchar(50) NOT NULL, registro_afectado varchar(50),
-    detalle varchar(300), ip varchar(45), fecha timestamp NOT NULL DEFAULT now());
-CREATE TABLE intentos_login (
-    id_intento bigserial PRIMARY KEY, username varchar(100) NOT NULL,
-    ip varchar(45), exito boolean NOT NULL DEFAULT false,
-    fecha timestamp NOT NULL DEFAULT now());
-"""
+ESQUEMA = (Path(__file__).parent / 'esquema_produccion.sql').read_text(encoding='utf-8')
 
 DATOS = """
 INSERT INTO cat_nivel VALUES ('tot1','control total','ACT',1,1,1,1,1,1),
                              ('bas2','basico','ACT',1,1,1,0,0,1);
 INSERT INTO cat_permisos VALUES ('adm1','admin','ACT','tot1'), ('usu2','usuario','ACT','bas2');
-INSERT INTO cat_roles VALUES ('ti1','T.I','ACT','adm1'), ('usr2','Usuario','ACT','usu2');
+INSERT INTO cat_roles VALUES ('ti1','T.I','ACT','adm1'), ('usr2','Usuario','ACT','usu2'),
+                             ('SAL01','RESERVACIONES','ACT','usu2');
 INSERT INTO usuarios (id_usuario, username, password, nombre, apellido_paterno,
                       apellido_materno, estatus, fk_rol, area)
 VALUES ('TEC01','tecnico','Clave-Tecnico-1','ANA','GARCIA','LOPEZ','ACT','ti1','T.I'),
        ('USU01','usuario','Clave-Usuario-1','MARIANA','GARCIA','LOPEZ','ACT','usr2','OBRA'),
-       ('USU02','otro','Clave-Otro-1','JUAN','PEREZ','SOTO','ACT','usr2','OBRA');
+       ('USU02','otro','Clave-Otro-1','JUAN','PEREZ','SOTO','ACT','usr2','OBRA'),
+       ('SAL02','salas','Clave-Salas-1','LUISA','RAMOS','DIAZ','ACT','SAL01','GERENCIA');
 INSERT INTO cat_equipos (id_equipo, nombre_equipo, estatus, usuario_asignado, fk_usuario_asignado)
 VALUES ('EQ1','PC-001','ACT','MARIANA GARCIA LOPEZ','USU01'),
        ('EQ2','PC-002','ACT','JUAN PEREZ SOTO','USU02');
@@ -134,9 +36,22 @@ INSERT INTO ticket_usuario (id_ticket, titulo, area, dirigido_personal, descripc
                             estatus_usuario, fk_usuario, fecha_creacion, fk_equipo, estatus)
 VALUES ('T1','FALLA DE TECLADO','OBRA','T.I','No escribe la tecla 5',
         false,'USU01', now(), 'EQ1', 'PEN');
-INSERT INTO atencion_respaldo (id_respaldo, fk_equipo, fk_usuario_ti, estatus_firmas, fecha_creacion)
-VALUES (1,'EQ2','TEC01','FIN', now());
+INSERT INTO atencion_respaldo (id_respaldo, fk_equipo, fk_usuario_ti, tipo_solicitud, estatus_firmas, fecha_creacion)
+VALUES (1,'EQ2','TEC01','ESPORADICO','FIN', now());
+SELECT setval('sec_atencion_respaldo', 100);
 """
+
+
+CAMBIOS_BD = Path(settings.BASE_DIR) / 'db' / 'cambios'
+
+
+def aceptar_aviso(cursor, *ids_usuario):
+    from backend.views import AVISO_CONFIDENCIALIDAD
+    for id_usuario in ids_usuario:
+        cursor.execute("""INSERT INTO aceptacion_aviso
+                            (fk_usuario, version_aviso, huella_texto, texto_aceptado, firma, ip)
+                          VALUES (%s, %s, repeat('0', 64), 'aviso', '{}', '127.0.0.1')""",
+                       [id_usuario, AVISO_CONFIDENCIALIDAD['version']])
 
 
 class BaseSeguridad(TestCase):
@@ -145,10 +60,13 @@ class BaseSeguridad(TestCase):
         super().setUpClass()
         with connection.cursor() as c:
             c.execute(ESQUEMA)
+            for cambio in sorted(CAMBIOS_BD.glob('*.sql')):
+                c.execute(cambio.read_text(encoding='utf-8'))
 
     def setUp(self):
         with connection.cursor() as c:
             c.execute(DATOS)
+            aceptar_aviso(c, 'TEC01', 'USU01', 'USU02', 'SAL02')
 
     def entrar(self, username, password):
         cli = Client()
@@ -268,19 +186,19 @@ class PruebaIntegridad(BaseSeguridad):
         with connection.cursor() as c:
             c.execute("""INSERT INTO atencion_cambio_pieza
                          (id_cambio, fk_equipo, fk_usuario_ti, estatus, origen, fecha_creacion)
-                         VALUES (99,'EQ1','TEC01','ABIERTO','INDEPENDIENTE', now())""")
+                         VALUES ('99','EQ1','TEC01','ABIERTO','INDEPENDIENTE', now())""")
             c.execute("""INSERT INTO atencion_cambio_pieza_detalle
                          (fk_cambio, tipo, cantidad, descripcion)
-                         VALUES (99,'DANADA',1,'PIEZA ORIGINAL')""")
+                         VALUES ('99','DANADA',1,'PIEZA ORIGINAL')""")
         try:
             with transaction.atomic():
                 with connection.cursor() as c:
-                    c.execute("DELETE FROM atencion_cambio_pieza_detalle WHERE fk_cambio=99")
+                    c.execute("DELETE FROM atencion_cambio_pieza_detalle WHERE fk_cambio='99'")
                 raise RuntimeError('fallo a mitad')
         except RuntimeError:
             pass
         with connection.cursor() as c:
-            c.execute("SELECT COUNT(*) FROM atencion_cambio_pieza_detalle WHERE fk_cambio=99")
+            c.execute("SELECT COUNT(*) FROM atencion_cambio_pieza_detalle WHERE fk_cambio='99'")
             self.assertEqual(c.fetchone()[0], 1)
 
 
@@ -352,15 +270,16 @@ class PruebaFirmaPendiente(BaseSeguridad):
     def test_respaldo_de_su_equipo_pendiente_bloquea(self):
         with connection.cursor() as c:
             c.execute("""INSERT INTO atencion_respaldo (id_respaldo, fk_equipo, fk_nombre_equipo,
-                                                        fk_usuario_ti, estatus_firmas, fecha_creacion)
-                         VALUES (2,'EQ1','PC-001','TEC01','PTI', now())""")
+                                                        fk_usuario_ti, tipo_solicitud, estatus_firmas,
+                                                        fecha_creacion)
+                         VALUES ('2','EQ1','PC-001','TEC01','ESPORADICO','PTI', now())""")
         r, creados = self.crear_ticket()
         self.assertEqual(creados, 0)
         self.assertEqual(r.url, '/mi-equipo/')
 
     def test_respaldo_de_otro_equipo_no_bloquea(self):
         with connection.cursor() as c:
-            c.execute("UPDATE atencion_respaldo SET estatus_firmas='PTI' WHERE id_respaldo=1")
+            c.execute("UPDATE atencion_respaldo SET estatus_firmas='PTI' WHERE id_respaldo='1'")
         self.assertEqual(self.crear_ticket()[1], 1)
 
     def test_el_boton_avisa_y_lleva_a_firmar(self):
@@ -424,3 +343,272 @@ class PruebaExportarEquiposExcel(BaseSeguridad):
         with connection.cursor() as c:
             c.execute("SELECT detalle FROM bitacora WHERE accion='EXPORTA' AND tabla_afectada='cat_equipos'")
             self.assertIn('1 equipos', c.fetchone()[0])
+
+
+class PruebaAvisoConfidencialidad(BaseSeguridad):
+    FIRMA = '[[{"x":10,"y":10},{"x":40,"y":25}]]'
+
+    def setUp(self):
+        super().setUp()
+        with connection.cursor() as c:
+            c.execute("""INSERT INTO usuarios (id_usuario, username, password, nombre, apellido_paterno,
+                                               estatus, fk_rol, area)
+                         VALUES ('USU03','nuevo','Clave-Nuevo-1','LUIS','RAMOS','ACT','usr2','OBRA')""")
+        self.cli = self.entrar('nuevo', 'Clave-Nuevo-1')
+
+    def aceptar(self, **datos):
+        envio = {'acepto': '1', 'firma_json': self.FIRMA,
+                 'datos_equipo': '{"sistema":"Windows","version_sistema":"15.0.0","ajeno":"x"}'}
+        envio.update(datos)
+        return self.cli.post('/aviso-confidencialidad/', envio, HTTP_HOST='localhost',
+                             HTTP_USER_AGENT='Navegador de prueba')
+
+    def aceptaciones(self):
+        with connection.cursor() as c:
+            c.execute("SELECT COUNT(*) FROM aceptacion_aviso WHERE fk_usuario='USU03'")
+            return c.fetchone()[0]
+
+    def test_sin_aceptar_cualquier_pantalla_lleva_al_aviso(self):
+        r = self.cli.get('/tickets/', HTTP_HOST='localhost')
+        self.assertRedirects(r, '/aviso-confidencialidad/', fetch_redirect_response=False)
+        self.assertContains(self.cli.get('/aviso-confidencialidad/', HTTP_HOST='localhost'),
+                            'Aviso General de Confidencialidad y Uso de Credenciales')
+
+    def test_sin_aceptar_el_sondeo_responde_403(self):
+        r = self.cli.get('/tickets/actualizacion/', HTTP_HOST='localhost', HTTP_ACCEPT='application/json')
+        self.assertEqual(r.status_code, 403)
+
+    def test_sin_casilla_o_sin_firma_no_se_guarda(self):
+        self.aceptar(acepto='')
+        self.aceptar(firma_json='[]')
+        self.aceptar(firma_json='no es json')
+        self.assertEqual(self.aceptaciones(), 0)
+
+    def test_aceptar_guarda_la_evidencia_y_libera_el_sistema(self):
+        import hashlib
+        import json
+        from backend.views import _texto_aviso
+        r = self.aceptar()
+        self.assertRedirects(r, '/dashboard/', fetch_redirect_response=False)
+        with connection.cursor() as c:
+            c.execute("""SELECT huella_texto, texto_aceptado, firma, ip, navegador, datos_equipo
+                         FROM aceptacion_aviso WHERE fk_usuario='USU03'""")
+            huella, texto, firma, ip, navegador, datos = c.fetchone()
+            firma, datos = json.loads(firma), json.loads(datos)
+            c.execute("SELECT COUNT(*) FROM bitacora WHERE accion='ACEPTA_AVISO' AND registro_afectado='USU03'")
+            self.assertEqual(c.fetchone()[0], 1)
+        self.assertEqual(texto, _texto_aviso())
+        self.assertEqual(huella, hashlib.sha256(texto.encode('utf-8')).hexdigest())
+        self.assertEqual(firma['nombre'], 'LUIS RAMOS')
+        self.assertEqual(firma['firma'], [[{'x': 10, 'y': 10}, {'x': 40, 'y': 25}]])
+        self.assertEqual(ip, '127.0.0.1')
+        self.assertEqual(navegador, 'Navegador de prueba')
+        self.assertEqual(datos, {'sistema': 'Windows', 'version_sistema': '15.0.0'})
+        self.assertEqual(self.cli.get('/tickets/', HTTP_HOST='localhost').status_code, 200)
+
+    def test_una_sola_aceptacion_por_version(self):
+        self.aceptar()
+        self.assertRedirects(self.cli.get('/aviso-confidencialidad/', HTTP_HOST='localhost'),
+                             '/dashboard/', fetch_redirect_response=False)
+        self.aceptar()
+        self.assertEqual(self.aceptaciones(), 1)
+
+    def test_constancia_solo_para_ti(self):
+        self.aceptar()
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        r = ti.get('/usuarios/constancia-aviso/USU03/', HTTP_HOST='localhost')
+        self.assertContains(r, 'LUIS RAMOS')
+        self.assertContains(r, 'Windows 11')
+        self.assertContains(ti.get('/usuarios/', HTTP_HOST='localhost'), '/usuarios/constancia-aviso/USU03/')
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        r = usuario.get('/usuarios/constancia-aviso/USU03/', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 302)
+        self.assertNotIn(b'LUIS RAMOS', r.content)
+
+    def test_constancia_de_quien_no_ha_firmado_regresa_a_usuarios(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        r = ti.get('/usuarios/constancia-aviso/USU03/', HTTP_HOST='localhost')
+        self.assertRedirects(r, '/usuarios/', fetch_redirect_response=False)
+
+    def test_el_usuario_con_constancia_no_se_puede_borrar(self):
+        from django.db import IntegrityError, transaction
+        self.aceptar()
+        with self.assertRaises(IntegrityError), transaction.atomic(), connection.cursor() as c:
+            c.execute("DELETE FROM usuarios WHERE id_usuario='USU03'")
+
+    def test_equipo_en_red_ignora_direcciones_fuera_de_la_red_interna(self):
+        from backend.views import _equipo_en_red
+        self.assertEqual(_equipo_en_red('127.0.0.1'), (None, None))
+        self.assertEqual(_equipo_en_red('8.8.8.8'), (None, None))
+        self.assertEqual(_equipo_en_red('no-es-ip'), (None, None))
+
+
+class PruebaManuales(BaseSeguridad):
+    PDF = b'%PDF-1.4\n%prueba\n%%EOF'
+
+    def subir(self, cli, clave, contenido=PDF, nombre='manual.pdf'):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        archivo = SimpleUploadedFile(nombre, contenido, content_type='application/pdf')
+        return cli.post(f'/configuracion/manuales/subir/{clave}/', {'archivo': archivo},
+                        HTTP_HOST='localhost')
+
+    def guardado(self, clave):
+        with connection.cursor() as c:
+            c.execute("SELECT archivo, nombre_archivo FROM manuales WHERE clave=%s", [clave])
+            return c.fetchone()
+
+    def test_ti_sube_y_cambia_el_manual(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'usuario')
+        self.assertEqual(bytes(self.guardado('usuario')[0]), self.PDF)
+        nuevo = b'%PDF-1.7\n%nuevo\n%%EOF'
+        self.subir(ti, 'usuario', nuevo, 'version-2.pdf')
+        archivo, nombre = self.guardado('usuario')
+        self.assertEqual(bytes(archivo), nuevo)
+        self.assertEqual(nombre, 'version-2.pdf')
+        with connection.cursor() as c:
+            c.execute("SELECT accion FROM bitacora WHERE tabla_afectada='manuales' ORDER BY id_bitacora")
+            self.assertEqual([r[0] for r in c.fetchall()], ['ALTA', 'MODIFICA'])
+
+    def test_ti_elimina_el_manual(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'ti')
+        ti.post('/configuracion/manuales/eliminar/ti/', HTTP_HOST='localhost')
+        self.assertIsNone(self.guardado('ti'))
+        with connection.cursor() as c:
+            c.execute("SELECT 1 FROM bitacora WHERE accion='ELIMINA' AND registro_afectado='ti'")
+            self.assertIsNotNone(c.fetchone())
+
+    def test_rechaza_lo_que_no_es_pdf(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'usuario', b'MZ\x90\x00ejecutable', 'manual.pdf')
+        self.subir(ti, 'usuario', self.PDF, 'manual.exe')
+        self.assertIsNone(self.guardado('usuario'))
+
+    def test_rechaza_un_manual_que_no_existe(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'otro')
+        with connection.cursor() as c:
+            c.execute("SELECT COUNT(*) FROM manuales")
+            self.assertEqual(c.fetchone()[0], 0)
+
+    def test_usuario_solo_ve_el_manual_de_usuario(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        for clave in ('usuario', 'ti', 'sala'):
+            self.subir(ti, clave)
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        r = usuario.get('/manuales/usuario/', HTTP_HOST='localhost')
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r['Content-Type'], 'application/pdf')
+        self.assertTrue(r['Content-Disposition'].startswith('inline'))
+        self.assertEqual(usuario.get('/manuales/ti/', HTTP_HOST='localhost').status_code, 404)
+        self.assertEqual(usuario.get('/manuales/sala/', HTTP_HOST='localhost').status_code, 404)
+        lista = usuario.get('/manuales/', HTTP_HOST='localhost').content.decode()
+        self.assertIn('Manual de Usuario', lista)
+        self.assertNotIn('Manual de T.I.', lista)
+        self.assertNotIn('Sala de Juntas</td>', lista)
+
+    def test_ti_ve_los_tres_manuales(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        for clave in ('usuario', 'ti', 'sala'):
+            self.subir(ti, clave)
+            self.assertEqual(ti.get(f'/manuales/{clave}/', HTTP_HOST='localhost').status_code, 200)
+
+    def test_usuario_no_puede_subir_ni_eliminar(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'usuario')
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        self.subir(usuario, 'usuario', b'%PDF-1.4\n%intruso', 'intruso.pdf')
+        usuario.post('/configuracion/manuales/eliminar/usuario/', HTTP_HOST='localhost')
+        self.assertEqual(bytes(self.guardado('usuario')[0]), self.PDF)
+
+    def test_sin_nivel_de_eliminar_no_borra(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'usuario')
+        with connection.cursor() as c:
+            c.execute("UPDATE cat_nivel SET eliminar=0 WHERE id_nivel='tot1'")
+        ti.post('/configuracion/manuales/eliminar/usuario/', HTTP_HOST='localhost')
+        self.assertIsNotNone(self.guardado('usuario'))
+
+    def test_manual_sin_pdf_da_404(self):
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        self.assertEqual(usuario.get('/manuales/usuario/', HTTP_HOST='localhost').status_code, 404)
+
+    def test_reservaciones_ve_el_manual_de_sala_y_no_el_de_ti(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'sala')
+        self.subir(ti, 'ti')
+        salas = self.entrar('salas', 'Clave-Salas-1')
+        self.assertEqual(salas.get('/manuales/sala/', HTTP_HOST='localhost').status_code, 200)
+        self.assertEqual(salas.get('/manuales/ti/', HTTP_HOST='localhost').status_code, 404)
+        self.assertEqual(self.entrar('usuario', 'Clave-Usuario-1')
+                         .get('/manuales/sala/', HTTP_HOST='localhost').status_code, 404)
+
+    def test_configuracion_muestra_la_pestana_de_manuales(self):
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.subir(ti, 'usuario')
+        html = ti.get('/configuracion/', HTTP_HOST='localhost').content.decode()
+        self.assertIn('id="tab-manuales"', html)
+        self.assertIn('/configuracion/manuales/eliminar/usuario/', html)
+        self.assertIn('/configuracion/manuales/subir/sala/', html)
+
+
+class PruebaReservaciones(BaseSeguridad):
+    def solicitar(self, cli):
+        from datetime import date, timedelta
+        dia = date.today() + timedelta(days=1)
+        while dia.weekday() >= 5:
+            dia += timedelta(days=1)
+        return cli.post('/reservaciones/guardar/', {
+            'recurso': 'sala', 'fecha': dia.isoformat(), 'hora_inicio': '10:00',
+            'duracion_min': '30', 'tipo_recurso': 'Sala de juntas', 'motivo': 'Junta'},
+            HTTP_HOST='localhost').json()['id']
+
+    def responder(self, cli, id_reservacion, accion, motivo=''):
+        return cli.post(f'/reservaciones/responder/{id_reservacion}/',
+                        {'accion': accion, 'motivo': motivo}, HTTP_HOST='localhost')
+
+    def estatus(self, id_reservacion):
+        with connection.cursor() as c:
+            c.execute("SELECT estatus FROM reservaciones WHERE id_reservacion=%s", [id_reservacion])
+            return c.fetchone()[0]
+
+    def test_la_solicitud_avisa_a_ti_y_a_reservaciones(self):
+        id_reservacion = self.solicitar(self.entrar('usuario', 'Clave-Usuario-1'))
+        with connection.cursor() as c:
+            c.execute("SELECT fk_usuario FROM notificaciones WHERE tipo='RESERVA' AND fk_ticket=%s",
+                      [str(id_reservacion)])
+            self.assertEqual(sorted(r[0] for r in c.fetchall()), ['SAL02', 'TEC01'])
+
+    def test_reservaciones_autoriza_y_cancela(self):
+        salas = self.entrar('salas', 'Clave-Salas-1')
+        id_reservacion = self.solicitar(self.entrar('usuario', 'Clave-Usuario-1'))
+        self.assertEqual(self.responder(salas, id_reservacion, 'APR').status_code, 200)
+        self.assertEqual(self.estatus(id_reservacion), 'APR')
+        self.assertEqual(self.responder(salas, id_reservacion, 'CAN', 'Evento movido').status_code, 200)
+        self.assertEqual(self.estatus(id_reservacion), 'CAN')
+
+    def test_reservaciones_autoriza_su_propia_solicitud(self):
+        salas = self.entrar('salas', 'Clave-Salas-1')
+        id_reservacion = self.solicitar(salas)
+        self.assertEqual(self.responder(salas, id_reservacion, 'APR').status_code, 200)
+        self.assertEqual(self.estatus(id_reservacion), 'APR')
+
+    def test_ti_sigue_rechazando(self):
+        id_reservacion = self.solicitar(self.entrar('usuario', 'Clave-Usuario-1'))
+        ti = self.entrar('tecnico', 'Clave-Tecnico-1')
+        self.assertEqual(self.responder(ti, id_reservacion, 'REC', 'Sala ocupada').status_code, 200)
+        self.assertEqual(self.estatus(id_reservacion), 'REC')
+
+    def test_usuario_normal_no_puede_responder(self):
+        usuario = self.entrar('usuario', 'Clave-Usuario-1')
+        id_reservacion = self.solicitar(usuario)
+        self.assertEqual(self.responder(usuario, id_reservacion, 'APR').status_code, 403)
+        self.assertEqual(self.estatus(id_reservacion), 'PEN')
+
+    def test_calendario_muestra_controles_solo_a_quien_administra(self):
+        for username, password, esperado in [('salas', 'Clave-Salas-1', 'true'),
+                                             ('tecnico', 'Clave-Tecnico-1', 'true'),
+                                             ('usuario', 'Clave-Usuario-1', 'false')]:
+            html = self.entrar(username, password).get('/reservaciones/sala/', HTTP_HOST='localhost').content.decode()
+            self.assertIn(f'const ADMINISTRA = {esperado};', html)

@@ -1,5 +1,5 @@
 {% for u in usuarios %}
-<tr data-estatus="{{ u.8 }}" data-rol="{{ u.11 }}">
+<tr data-estatus="{{ u.8 }}" data-rol="{{ u.11 }}" data-area="{{ u.16|default:'' }}">
   <td class="td-id cell-head" data-l="ID">{{ u.0 }}</td>
   <td class="cell-title" data-l="Nombre / Usuario">
     <div class="td-user">
@@ -30,9 +30,16 @@
     {% if u.8 == 'ACT' %}<span class="ebadge eb-act">ACTIVO</span>
     {% else %}<span class="ebadge eb-ina">INACTIVO</span>{% endif %}
   </td>
+  <td data-l="Aviso">
+    {% if u.15 %}<span title="Aviso de confidencialidad firmado">{{ u.15|date:"d/m/Y H:i" }}</span>
+    {% else %}<span class="txt-muted">Pendiente</span>{% endif %}
+  </td>
   <td class="cell-actions" data-l="Acciones">
     <div class="actions">
       <button onclick="verUsuario('{{ u.0 }}')" class="ab ab-view" aria-label="Ver detalle" title="Ver detalle"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-search"/></svg></button>
+      {% if u.15 %}
+      <a href="{% url 'usuario_constancia_aviso' u.0 %}" class="ab ab-view" aria-label="Constancia del aviso" title="Constancia del aviso de confidencialidad"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-file"/></svg></a>
+      {% endif %}
       {% if niveles.modificar %}
       <button onclick="editarUsuario('{{ u.0 }}')" class="ab ab-edit" aria-label="Editar" title="Editar"><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-edit"/></svg></button>
       {% else %}
@@ -43,7 +50,7 @@
 </tr>
 {% empty %}
 <tr>
-  <td colspan="8" class="sin-datos">
+  <td colspan="9" class="sin-datos">
     No hay usuarios registrados. Da de alta el primero con <strong><svg class="icon icon-sm" aria-hidden="true"><use href="#ic-plus"/></svg> Nuevo Usuario</strong>.
   </td>
 </tr>

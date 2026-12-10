@@ -1,0 +1,231 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light">
+  <title>Constancia de aceptación — {{ usuario.username }}</title>
+  <style>
+    @page { size: letter; margin: 6mm 15mm 12mm 15mm; }
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, Helvetica, sans-serif; color: #000; background: #ccc; margin: 0;
+      -webkit-print-color-adjust: exact; print-color-adjust: exact;
+    }
+    .hoja { background: #fff; width: 216mm; min-height: 279.4mm; margin: 16px auto; padding: 6mm 15mm 12mm 15mm; box-shadow: 0 0 12px rgba(0,0,0,.3); }
+    .hoja, .hoja * { font-family: Arial, Helvetica, sans-serif !important; font-size: 9pt !important; }
+
+    .toolbar { max-width: 216mm; margin: 0 auto 14px; display: flex; justify-content: center; gap: 14px; padding: 6px 0; }
+    .toolbar button, .toolbar a { display: inline-flex; align-items: center; gap: 8px; padding: 11px 26px; border: none; border-radius: 9px; font-size: .88rem; font-weight: 700; cursor: pointer; text-decoration: none; }
+    .btn-volver { background: #fff; color: #334155; border: 2px solid #94a3b8 !important; }
+    .btn-guardar { background: #fff; color: #0070f3; border: 2px solid #0070f3 !important; }
+    .btn-imprimir { background: linear-gradient(135deg, #0ea5ff, #0070f3); color: #fff; }
+    .toolbar .btn-bloqueado { opacity: .45 !important; cursor: not-allowed !important; position: relative; z-index: 50; filter: grayscale(.6); }
+    .toolbar .btn-bloqueado:hover::after { content: 'Sin nivel de acceso'; position: absolute; top: calc(100% + 8px); left: 50%; transform: translateX(-50%); background: #1f2937; color: #f87171; font-size: .7rem; font-weight: 700; padding: 6px 12px; border-radius: 8px; border: 1px solid rgba(255,77,109,.4); white-space: nowrap; z-index: 10000; }
+
+    table.encabezado { width: 100%; border-collapse: collapse; border: 2.5px solid #000; }
+    table.encabezado td { border: 1px solid #000; padding: 0; vertical-align: middle; }
+    .logo-cell { width: 30%; text-align: center; padding: 6px !important; }
+    .logo-cell img { max-width: 150px; max-height: 52px; }
+    .titulo-cell { text-align: center; padding: 8px 10px !important; }
+    .titulo-cell .razon { font-weight: 700; color: #1f4e79; font-size: 10pt !important; }
+    .titulo-cell .formato-nombre { font-weight: 700; font-size: 9.5pt !important; margin-top: 3px; }
+
+    .cuerpo-marco { border: 2.5px solid #000; border-top: none; }
+    table.bloque { width: 100%; border-collapse: collapse; margin-top: -1px; }
+    table.bloque td { border: 1px solid #000; padding: 3px 6px; vertical-align: top; }
+    .banda { background: #1f3864; color: #fff; font-weight: 700; text-align: center; text-transform: uppercase; padding: 3px 6px !important; }
+    .lbl { font-weight: 700; width: 24%; }
+    .texto-aviso { padding: 6px 10px !important; text-align: justify; line-height: 1.45; }
+    .texto-aviso p { margin: 0 0 6px; }
+    .texto-aviso .titulo-aviso { font-weight: 700; text-align: center; margin-bottom: 8px; }
+    .texto-aviso .responsable { font-weight: 700; margin-top: 8px; }
+    .mono { font-family: Consolas, 'Courier New', monospace !important; word-break: break-all; }
+    .tenue { color: #555; }
+
+    .firmas-caja { text-align: center; padding: 6px 6px 8px !important; }
+    .firmas-caja canvas { display: block; margin: 0 auto; }
+    .firmas-caja .nombre { font-weight: 700; text-decoration: underline; margin-top: 2px; }
+    .firmas-caja .rol { font-weight: 700; }
+    .entrega { text-align: center; padding: 6px !important; }
+
+    .footer { margin-top: 6px; text-align: center; color: #0645AD; }
+    .pie-cert { margin-top: 14px; break-inside: avoid; page-break-inside: avoid; }
+    .pie-cert .copia { text-align: center; color: #0645AD; margin-bottom: 8px; }
+    .pie-cert .cert-texto { line-height: 1.35; text-align: justify; }
+    .pie-cert .cert-img { max-width: 130px; display: block; margin: 8px 0 0 auto; }
+
+    @media print {
+      body { background: #fff; }
+      .toolbar { display: none; }
+      .hoja { box-shadow: none; margin: 0; width: auto; min-height: 261.4mm; padding: 0; }
+    }
+    @media screen {
+      body { background: #d7dce3; padding-bottom: 24px; }
+      .toolbar { position: sticky; top: 0; z-index: 60; background: #d7dce3; margin-bottom: 12px; padding: 12px 0; flex-wrap: wrap; }
+      .toolbar button, .toolbar a { min-height: 44px; font-family: 'Segoe UI', system-ui, sans-serif; }
+      .hoja-marco { overflow: hidden; }
+      .hoja { transform-origin: top center; }
+    }
+    @media screen and (max-width: 900px) {
+      .toolbar { padding: 10px 12px; gap: 8px; }
+      .toolbar button, .toolbar a { flex: 1; justify-content: center; padding: 11px 14px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <a href="{% url 'usuarios_lista' %}" class="btn-volver">← Volver</a>
+    {% if niveles.exportar %}
+    <a href="{% url 'usuario_constancia_aviso_pdf' id_usuario %}" class="btn-guardar">💾 Guardar como PDF</a>
+    <button class="btn-imprimir" onclick="window.print()">Imprimir</button>
+    {% else %}
+    <a class="btn-guardar btn-bloqueado">💾 Guardar como PDF</a>
+    <button type="button" class="btn-imprimir btn-bloqueado">Imprimir</button>
+    {% endif %}
+  </div>
+
+  <div class="hoja-marco"><div class="hoja">
+    <table class="encabezado">
+      <tr>
+        <td class="logo-cell"><img src="{% static 'img/CECSA.png' %}" alt="CECSA"></td>
+        <td class="titulo-cell">
+          <div class="razon">CÓMPUTO Y ELECTRÓNICA DE COATZACOALCOS S.A. DE C.V.</div>
+          <div class="formato-nombre">CONSTANCIA DE ACEPTACIÓN DEL AVISO DE CONFIDENCIALIDAD Y USO DE CREDENCIALES</div>
+        </td>
+      </tr>
+    </table>
+
+    <div class="cuerpo-marco">
+      <table class="bloque">
+        <tr><td class="banda" colspan="4">DATOS DEL USUARIO</td></tr>
+        <tr>
+          <td class="lbl">Nombre:</td><td colspan="3">{{ usuario.nombre }}</td>
+        </tr>
+        <tr>
+          <td class="lbl">Usuario del sistema:</td><td>{{ usuario.username }}</td>
+          <td class="lbl">Puesto:</td><td>{{ usuario.puesto|default:"—" }}</td>
+        </tr>
+        <tr>
+          <td class="lbl">Área:</td><td colspan="3">{{ usuario.area|default:"—" }}</td>
+        </tr>
+      </table>
+
+      <table class="bloque">
+        <tr><td class="banda">TEXTO ACEPTADO</td></tr>
+        <tr>
+          <td class="texto-aviso">
+            <p class="titulo-aviso">{{ titulo }}</p>
+            {% for parrafo in parrafos %}<p>{{ parrafo }}</p>{% endfor %}
+            <p class="responsable">{{ responsable }}</p>
+          </td>
+        </tr>
+      </table>
+
+      <table class="bloque">
+        <tr><td class="banda" colspan="4">EVIDENCIA DE ACEPTACIÓN</td></tr>
+        <tr>
+          <td class="lbl">Fecha y hora:</td><td>{{ fecha|date:"d/m/Y H:i:s" }}</td>
+          <td class="lbl">Versión del aviso:</td><td>{{ version }}</td>
+        </tr>
+        <tr>
+          <td class="lbl">Casilla "He leído y acepto":</td><td>Marcada</td>
+          <td class="lbl">Folio:</td><td>{{ id_aceptacion }}</td>
+        </tr>
+      </table>
+
+      <table class="bloque">
+        <tr><td class="banda" colspan="4">EQUIPO DESDE DONDE SE ACEPTÓ</td></tr>
+        <tr>
+          <td class="lbl">Dirección IP:</td><td>{{ equipo.ip }}</td>
+          <td class="lbl">Nombre del equipo:</td><td>{{ equipo.nombre|default:"No disponible" }}</td>
+        </tr>
+        <tr>
+          <td class="lbl">Dirección MAC:</td><td class="mono">{{ equipo.mac|default:"No disponible" }}</td>
+          <td class="lbl">Sistema operativo:</td><td>{{ equipo.sistema|default:"No disponible" }}</td>
+        </tr>
+        <tr>
+          <td class="lbl">Navegador:</td><td>{{ equipo.navegador|default:"No disponible" }}</td>
+          <td class="lbl">Arquitectura:</td><td>{{ equipo.arquitectura|default:"—" }}{% if equipo.bits %} · {{ equipo.bits }} bits{% endif %}</td>
+        </tr>
+      </table>
+
+      <table class="bloque">
+        <tr><td class="banda" colspan="2">FIRMA DE RECEPCIÓN</td></tr>
+        <tr>
+          <td class="firmas-caja" style="width:60%">
+            <canvas id="firmaCanvas" width="300" height="60"></canvas>
+            <div class="nombre">{{ usuario.nombre|upper }}</div>
+            <div class="rol">Recibe las credenciales y acepta el aviso</div>
+          </td>
+          <td class="entrega">
+            <div class="rol">Entrega</div>
+            <div>{{ responsable }}</div>
+          </td>
+        </tr>
+      </table>
+    </div>
+
+    <div class="footer">Constancia generada por el T.I Sistema el {% now "d/m/Y H:i" %}.</div>
+    <div class="pie-cert">
+      <div class="copia">Todo documento impreso será un documento como Copia No Controlada.</div>
+      <div class="cert-texto">
+        "CECSA, S.A DE C.V, Sistema de Gestión Integral de Calidad certificado por "INGEDESA" Alcance de Certificación
+        Servicios de inyección de gas a base de moto compresión, telemetría y obra mecánica para el sector de
+        hidrocarburos y Servicios de automatización y control a través de la programación e instrumentación para
+        el sector industrial. Número de certificado 001,002 y 003 INGEDESA en base a ISO 9001:2015, ISO 45001:2018
+        e ISO 14001:2015 Vigencia de Certificación 2027".
+      </div>
+      <img class="cert-img" src="{% static 'img/CERTIFICACIONES.png' %}" alt="Certificaciones">
+    </div>
+  </div></div>
+
+<script>
+  (function () {
+    var trazos = JSON.parse('{{ firma_json|escapejs }}');
+    if (!trazos || trazos.length === 0) return;
+    var canvas = document.getElementById('firmaCanvas');
+    var ctx = canvas.getContext('2d');
+    var minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    trazos.forEach(function (t) {
+      t.forEach(function (p) {
+        if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x;
+        if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y;
+      });
+    });
+    var ancho = Math.max(maxX - minX, 1), alto = Math.max(maxY - minY, 1), pad = 6;
+    var escala = Math.min((canvas.width - pad * 2) / ancho, (canvas.height - pad * 2) / alto);
+    var offX = pad + (canvas.width - pad * 2 - ancho * escala) / 2;
+    var offY = pad + (canvas.height - pad * 2 - alto * escala) / 2;
+    ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.strokeStyle = '#111';
+    trazos.forEach(function (t) {
+      ctx.beginPath();
+      t.forEach(function (p, i) {
+        var x = offX + (p.x - minX) * escala, y = offY + (p.y - minY) * escala;
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    });
+  })();
+
+  (function () {
+    var hoja = document.querySelector('.hoja');
+    var marco = hoja.parentNode;
+    function ajustar() {
+      hoja.style.transform = '';
+      marco.style.height = '';
+      var escala = Math.min(1, (document.documentElement.clientWidth - 24) / hoja.offsetWidth);
+      if (escala < 1) {
+        hoja.style.transform = 'scale(' + escala + ')';
+        marco.style.height = (hoja.offsetHeight * escala) + 'px';
+      }
+    }
+    ajustar();
+    window.addEventListener('resize', ajustar);
+    window.addEventListener('beforeprint', function () { hoja.style.transform = ''; marco.style.height = ''; });
+    window.addEventListener('afterprint', ajustar);
+  })();
+</script>
+</body>
+</html>
