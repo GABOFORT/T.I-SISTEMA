@@ -1,0 +1,12 @@
+{% for h in historial %}
+<tr>
+  <td class="fecha-cell" data-l="Fecha">{{ h.fecha|date:"d/m/Y H:i" }}</td>
+  <td data-l="Acción"><span class="sbadge sb-proceso">{{ h.accion }}</span></td>
+  <td data-l="Registro"><span class="tk-id">{{ h.tabla }} · {{ h.registro }}</span></td>
+  <td data-l="Detalle">{{ h.detalle }}</td>
+  <td data-l="Realizado por">{{ h.usuario }}</td>
+  <td class="cell-hide" data-l="Origen">{{ h.ip }}</td>
+</tr>
+{% empty %}
+<tr><td colspan="6"><div class="empty-state"><div class="empty-icon"><svg class="icon icon-lg" aria-hidden="true"><use href="#ic-tag"/></svg></div><div class="empty-txt">{% if historial_pag.filtrado %}No hay movimientos con esos filtros.{% else %}Todavía no hay movimientos registrados.<br>Aquí aparecerá cada cancelación, reapertura, reasignación<br>y cambio sobre usuarios, roles y niveles.{% endif %}</div></div></td></tr>
+{% endfor %}

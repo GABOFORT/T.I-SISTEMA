@@ -278,6 +278,10 @@
         <input type="file" class="foto-input" name="foto2" id="foto2Input" accept="image/*" onchange="previewFoto(this,2)">
         <input type="file" class="foto-input" name="foto3" id="foto3Input" accept="image/*" onchange="previewFoto(this,3)">
         <input type="file" class="foto-input" name="foto4" id="foto4Input" accept="image/*" onchange="previewFoto(this,4)">
+        <input type="hidden" name="quitar_foto1" id="quitarFoto1">
+        <input type="hidden" name="quitar_foto2" id="quitarFoto2">
+        <input type="hidden" name="quitar_foto3" id="quitarFoto3">
+        <input type="hidden" name="quitar_foto4" id="quitarFoto4">
         {% else %}
         <input type="file" class="foto-input" id="foto1Input" disabled>
         <input type="file" class="foto-input" id="foto2Input" disabled>
@@ -467,6 +471,7 @@
   function previewFoto(input,n){
     const file=input.files[0];
     if(!file) return;
+    marcarQuitarFoto(n, false);
     const cell=document.getElementById('cell'+n);
     const reader=new FileReader();
     reader.onload=e=>{
@@ -477,13 +482,20 @@
     };
     reader.readAsDataURL(file);
   }
+  function marcarQuitarFoto(n, quitar){
+    const campo=document.getElementById('quitarFoto'+n);
+    if(campo) campo.value = quitar ? '1' : '';
+  }
   function limpiarFoto(n){
     document.getElementById('foto'+n+'Input').value='';
     const img=document.getElementById('prevBig'+n);
+    if(img.src.includes('/tickets/foto/')) marcarQuitarFoto(n, true);
     img.src=''; img.style.display='none'; img.onclick=null;
     document.getElementById('cell'+n).classList.remove('loaded');
   }
-  function limpiarTodasFotos(){ [1,2,3,4].forEach(limpiarFoto); }
+  function limpiarTodasFotos(){
+    [1,2,3,4].forEach(n=>{ limpiarFoto(n); marcarQuitarFoto(n, false); });
+  }
   function abrirModal(){
     document.getElementById('modalOverlay').classList.add('open');
   }

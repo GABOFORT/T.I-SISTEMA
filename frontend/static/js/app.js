@@ -1136,8 +1136,66 @@
     alerta.classList.add('show');
   };
 
+  /* ── Tablas paginadas en el servidor ──
+     Un <form data-bitacora="url" data-destino="idTbody"> con los filtros. El
+     servidor devuelve {tbody_html, stats:{total, pagina, paginas}} y el pie
+     [data-paginacion] de la misma tabla lleva Anterior / Siguiente. El buscador
+     espera a que se deje de escribir; las respuestas que llegan tarde (de una
+     búsqueda ya reemplazada) se descartan. */
+  function prepararTablaPaginada(form) {
+    var tbody = document.getElementById(form.dataset.destino);
+    var pie = tbody && tbody.closest('.tbl-wrap').querySelector('[data-paginacion]');
+    if (!pie) return;
+    var pagina = parseInt(pie.dataset.pagina, 10) || 1;
+    var turno = 0;
+    var espera = null;
+
+    function pintarPie(datos) {
+      pagina = datos.pagina;
+      pie.querySelector('[data-pag-total]').textContent =
+        datos.total + (datos.total === 1 ? ' registro' : ' registros');
+      pie.querySelector('[data-pag-estado]').textContent = 'Página ' + datos.pagina + ' de ' + datos.paginas;
+      pie.querySelector('[data-pag-ir="-1"]').disabled = datos.pagina <= 1;
+      pie.querySelector('[data-pag-ir="1"]').disabled = datos.pagina >= datos.paginas;
+    }
+
+    function cargar(nuevaPagina) {
+      var parametros = new URLSearchParams(new FormData(form));
+      parametros.set('pagina', nuevaPagina);
+      var miTurno = ++turno;
+      fetch(form.dataset.bitacora + '?' + parametros.toString(), { headers: { 'Accept': 'application/json' } })
+        .then(function (res) {
+          if (res.status === 401 || res.redirected) { location.reload(); return null; }
+          if (!res.ok) throw new Error(res.status);
+          return res.json();
+        })
+        .then(function (datos) {
+          if (!datos || miTurno !== turno) return;
+          tbody.innerHTML = datos.tbody_html;
+          pintarPie(datos.stats);
+        })
+        .catch(function () {
+          if (miTurno === turno) window.mostrarToast('No se pudo cargar la tabla. Intenta de nuevo.', 'err');
+        });
+    }
+
+    form.addEventListener('input', function (e) {
+      if (e.target.name !== 'q') return;
+      clearTimeout(espera);
+      espera = setTimeout(function () { cargar(1); }, 350);
+    });
+    form.addEventListener('change', function (e) {
+      if (e.target.name !== 'q') cargar(1);
+    });
+    pie.addEventListener('click', function (e) {
+      var boton = e.target.closest('[data-pag-ir]');
+      if (boton && !boton.disabled) cargar(pagina + parseInt(boton.dataset.pagIr, 10));
+    });
+  }
+
   function init() {
     prepararTodosLosCsel();
+    document.querySelectorAll('form[data-bitacora]').forEach(prepararTablaPaginada);
     prepararOrdenamiento();
     prepararTabs();
     prepararContadores();

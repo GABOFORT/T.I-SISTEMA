@@ -3,6 +3,7 @@ from . import views
 
 urlpatterns = [
     path('', views.login_view, name='login'),
+    path('salud/', views.salud, name='salud'),
     path('dashboard/', views.dashboard_view, name='dashboard'),
     path('logout/', views.logout_view, name='logout'),
     path('aviso-confidencialidad/', views.aviso_confidencialidad, name='aviso_confidencialidad'),
@@ -77,6 +78,7 @@ urlpatterns = [
     path('notificaciones/leida/<str:id_notificacion>/', views.notificaciones_marcar_leida, name='notificaciones_marcar_leida'),
     path('notificaciones/leidas-todas/', views.notificaciones_marcar_todas, name='notificaciones_marcar_todas'),
     path('configuracion/', views.configuracion_vista, name='configuracion'),
+    path('configuracion/bitacora/<str:tipo>/', views.configuracion_bitacora, name='configuracion_bitacora'),
     path('configuracion/niveles/guardar/', views.nivel_guardar, name='nivel_guardar'),
     path('configuracion/niveles/actualizar/<str:id_nivel>/', views.nivel_actualizar, name='nivel_actualizar'),
     path('configuracion/permisos/guardar/', views.permiso_guardar, name='permiso_guardar'),

@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.0/ref/settings/
 """
 
 import os
+import sys
 from pathlib import Path
 
 from django.utils.csp import CSP
@@ -121,6 +122,9 @@ DATABASES = {
         'PASSWORD': os.environ['DB_PASSWORD'],
         'HOST': os.environ.get('DB_HOST', 'localhost'),
         'PORT': os.environ.get('DB_PORT', '5432'),
+        # Cada peticion se guarda completa o no se guarda: si el proceso se
+        # detiene a media escritura no queda, por ejemplo, un ticket sin aviso.
+        'ATOMIC_REQUESTS': True,
     }
 }
 
@@ -150,6 +154,8 @@ if EN_PRODUCCION:
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    # Caddy consulta /salud/ directo por HTTP local; redirigirla la daria por caida.
+    SECURE_REDIRECT_EXEMPT = [r'^salud/$']
 
 CSRF_TRUSTED_ORIGINS = [o.strip() for o in os.environ.get(
     'DJANGO_CSRF_TRUSTED_ORIGINS', '').split(',') if o.strip()]
@@ -227,17 +233,28 @@ LOGIN_REDIRECT_URL = 'dashboard'
 _DIR_LOGS = BASE_DIR / 'logs'
 _DIR_LOGS.mkdir(exist_ok=True)
 
+# Con dos instancias de waitress, cada una escribe su propio archivo: si
+# compartieran uno, la rotacion fallaria en Windows y se perderian registros.
+_PUERTO_WAITRESS = next((a.rsplit(':', 1)[-1] for a in sys.argv if a.startswith('--listen=')), '8000')
+_ARCHIVO_LOG = 'sistema.log' if _PUERTO_WAITRESS == '8000' else f'sistema-{_PUERTO_WAITRESS}.log'
+
+# Aqui el script de despliegue deja la marca que saca una instancia de servicio.
+DIR_DESPLIEGUE = BASE_DIR / 'despliegue'
+
 LOGGING = {
     'version': 1,
     'disable_existing_loggers': False,
     'formatters': {
         'detallado': {'format': '{asctime} {levelname} {name} {message}', 'style': '{'},
     },
+    'filters': {
+        'sin_salud_no_disponible': {'()': 'backend.registro.SinSaludNoDisponible'},
+    },
     'handlers': {
         'archivo': {
             'level': 'INFO',
             'class': 'logging.handlers.RotatingFileHandler',
-            'filename': _DIR_LOGS / 'sistema.log',
+            'filename': _DIR_LOGS / _ARCHIVO_LOG,
             'maxBytes': 5 * 1024 * 1024,
             'backupCount': 5,
             'encoding': 'utf-8',
@@ -250,7 +267,15 @@ LOGGING = {
         },
     },
     'loggers': {
-        'django.request': {'handlers': ['archivo', 'consola'], 'level': 'ERROR', 'propagate': False},
+        'django.request': {'handlers': ['archivo', 'consola'], 'level': 'ERROR', 'propagate': False,
+                           'filters': ['sin_salud_no_disponible']},
         'backend': {'handlers': ['archivo', 'consola'], 'level': 'INFO', 'propagate': False},
     },
 }
+
+# Las pruebas automaticas simulan fallas a proposito (un corte a media
+# peticion, una instancia vaciandose). No deben quedar en la bitacora de
+# produccion ni llenar la pantalla del icono Publicar como si fueran reales.
+if len(sys.argv) > 1 and sys.argv[1] == 'test':
+    LOGGING['handlers'] = {'nulo': {'class': 'logging.NullHandler'}}
+    LOGGING['loggers'] = {nombre: {**cfg, 'handlers': ['nulo']} for nombre, cfg in LOGGING['loggers'].items()}

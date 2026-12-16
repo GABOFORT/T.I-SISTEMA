@@ -1,0 +1,8 @@
+<div class="tbl-footer" data-paginacion data-pagina="{{ pag.pagina }}">
+  <span data-pag-total>{{ pag.total }} registro{{ pag.total|pluralize }}</span>
+  <nav class="pagination" aria-label="Paginación">
+    <button type="button" data-pag-ir="-1" {% if pag.pagina <= 1 %}disabled{% endif %}>&laquo; Anterior</button>
+    <span class="pagination-estado" data-pag-estado aria-live="polite">Página {{ pag.pagina }} de {{ pag.paginas }}</span>
+    <button type="button" data-pag-ir="1" {% if pag.pagina >= pag.paginas %}disabled{% endif %}>Siguiente &raquo;</button>
+  </nav>
+</div>

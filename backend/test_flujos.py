@@ -576,6 +576,20 @@ class FlujoEvidencias(AccionesDeTicket, BaseFlujo):
         self.assertEqual(self.get(OTRO, f'/tickets/foto/{id_ticket}/1/').status_code, 404)
         self.assertEqual(self.get(USUARIO, f'/tickets/foto/{id_ticket}/2/').status_code, 404)
 
+    def test_quitar_fotos_al_editar_el_ticket(self):
+        fotos = {f'foto{n}': imagen() for n in range(1, 5)}
+        id_ticket = self.crear_ticket(titulo='CUATRO FOTOS', **fotos)
+        datos = {'titulo': 'CUATRO FOTOS', 'id_area': 'OBRA', 'id_dirigido': 'T.I',
+                 'categoria': 'EQUIPO', 'fk_equipo': 'EQ1', 'descripcion': 'No prende'}
+        self.post(USUARIO, f'/tickets/actualizar/{id_ticket}/',
+                  {**datos, 'quitar_foto2': '1', 'quitar_foto4': '1', 'foto3': imagen()})
+        con_foto = consulta("""SELECT foto1 IS NOT NULL, foto2 IS NOT NULL, foto3 IS NOT NULL,
+                                      foto4 IS NOT NULL FROM ticket_usuario WHERE id_ticket=%s""", [id_ticket])[0]
+        self.assertEqual(con_foto, (True, False, True, False))
+        self.post(USUARIO, f'/tickets/actualizar/{id_ticket}/', datos)
+        self.assertEqual(consulta("""SELECT foto1 IS NOT NULL, foto3 IS NOT NULL FROM ticket_usuario
+                                     WHERE id_ticket=%s""", [id_ticket])[0], (True, True))
+
     def test_imagen_de_la_atencion(self):
         id_ticket = self.crear_ticket()
         self.enviar(id_ticket)
@@ -668,3 +682,123 @@ class FlujoReservacionValidaciones(BaseFlujo):
         self.assertEqual(self.get(OTRO, '/reservaciones/sala/datos/', {'anio': 'x'}).status_code, 400)
         self.assertEqual(self.get(OTRO, '/reservaciones/auto/datos/', {'anio': 2026, 'mes': 1}).status_code, 404)
         self.assertEqual(self.get(OTRO, '/reservaciones/auto/').status_code, 302)
+
+
+class Despliegue(AccionesDeTicket, BaseFlujo):
+    """Lo que permite actualizar el sistema sin cortar a quien lo está usando."""
+
+    def test_salud_responde_ok_sin_sesion(self):
+        r = Client().get('/salud/', **HOST)
+        self.assertEqual((r.status_code, r.content), (200, b'ok'))
+
+    def test_salud_responde_503_mientras_se_vacia_la_instancia(self):
+        import os
+        import tempfile
+        from pathlib import Path
+        from django.test import override_settings
+        with tempfile.TemporaryDirectory() as carpeta:
+            (Path(carpeta) / f'drenar-{os.getpid()}').touch()
+            with override_settings(DIR_DESPLIEGUE=Path(carpeta)):
+                self.assertEqual(Client().get('/salud/', **HOST).status_code, 503)
+            with override_settings(DIR_DESPLIEGUE=Path(carpeta) / 'otra'):
+                self.assertEqual(Client().get('/salud/', **HOST).status_code, 200)
+
+    def test_peticion_interrumpida_no_deja_nada_a_medias(self):
+        """Si algo falla después de escribir, la petición completa se deshace."""
+        id_ticket = self.crear_ticket()
+        cliente = self.como(USUARIO)
+        cliente.raise_request_exception = False
+        with mock.patch('backend.views._crear_notificacion', side_effect=RuntimeError('corte')):
+            r = cliente.post(f'/tickets/cerrar/{id_ticket}/', **HOST)
+        self.assertEqual(r.status_code, 500)
+        self.assertFalse(valor("SELECT estatus_usuario FROM ticket_usuario WHERE id_ticket=%s", [id_ticket]))
+        self.enviar(id_ticket)
+        self.assertTrue(valor("SELECT estatus_usuario FROM ticket_usuario WHERE id_ticket=%s", [id_ticket]))
+
+    def test_bitacora_no_anota_el_503_del_vaciado_pero_si_los_demas(self):
+        import logging
+        from types import SimpleNamespace
+        from backend.registro import SinSaludNoDisponible
+        filtro = SinSaludNoDisponible()
+
+        def registro(ruta, codigo):
+            r = logging.LogRecord('django.request', logging.ERROR, '', 0, 'x', None, None)
+            r.request, r.status_code = SimpleNamespace(path=ruta), codigo
+            return r
+        self.assertFalse(filtro.filter(registro('/salud/', 503)))
+        self.assertTrue(filtro.filter(registro('/salud/', 500)))
+        self.assertTrue(filtro.filter(registro('/tickets/', 503)))
+        self.assertTrue(filtro.filter(logging.LogRecord('backend', logging.ERROR, '', 0, 'x', None, None)))
+
+
+class BitacoraPaginada(BaseFlujo):
+    """Historial de cambios y accesos: 10 por página, buscador y filtros en el servidor."""
+
+    def setUp(self):
+        super().setUp()
+        with connection.cursor() as c:
+            c.execute("DELETE FROM bitacora")
+            for n in range(25):
+                c.execute("""INSERT INTO bitacora (fk_usuario, accion, tabla_afectada, registro_afectado, detalle, ip, fecha)
+                             VALUES ('TEC01', %s, %s, %s, %s, '10.0.0.1', now() - %s * interval '1 day')""",
+                          ['ALTA' if n % 2 else 'MODIFICA', 'cat_equipos' if n < 20 else 'usuarios',
+                           f'R{n}', f'CAMBIO NUMERO {n}', n])
+            for n in range(15):
+                c.execute("""INSERT INTO bitacora (fk_usuario, accion, tabla_afectada, registro_afectado, ip, fecha)
+                             VALUES ('USU01', %s, 'usuarios', 'USU01', '10.0.0.9', now() - %s * interval '1 hour')""",
+                          ['LOGIN' if n % 3 else 'LOGOUT', n])
+
+    def pagina(self, tipo, **filtros):
+        r = self.get(TI, f'/configuracion/bitacora/{tipo}/', filtros)
+        self.assertEqual(r.status_code, 200)
+        datos = json.loads(r.content)
+        return datos['tbody_html'].count('<tr>'), datos['stats'], datos['tbody_html']
+
+    def test_pantalla_muestra_la_primera_pagina_de_cada_tabla(self):
+        html = self.get(TI, '/configuracion/').content.decode()
+        self.assertIn('Página 1 de 3', html)
+        self.assertIn('Página 1 de 2', html)
+        self.assertIn('CAMBIO NUMERO 0', html)
+        self.assertNotIn('CAMBIO NUMERO 10<', html)
+
+    def test_diez_por_pagina_y_paginas_fuera_de_rango(self):
+        self.assertEqual(self.pagina('historial')[:2], (10, {'total': 25, 'pagina': 1, 'paginas': 3, 'filtrado': False}))
+        filas, stats, html = self.pagina('historial', pagina=2)
+        self.assertEqual((filas, stats['pagina']), (10, 2))
+        self.assertIn('CAMBIO NUMERO 10<', html)
+        self.assertEqual(self.pagina('historial', pagina=3)[0], 5)
+        self.assertEqual(self.pagina('historial', pagina=99)[1]['pagina'], 3)
+        self.assertEqual(self.pagina('historial', pagina='abc')[1]['pagina'], 1)
+        self.assertEqual(self.pagina('accesos')[1]['total'], 16)  # 15 de prueba + el inicio de sesión de T.I.
+
+    def test_buscador(self):
+        filas, stats, html = self.pagina('historial', q='numero 7')
+        self.assertEqual((filas, stats['total'], stats['filtrado']), (1, 1, True))
+        self.assertEqual(self.pagina('historial', q='ana garcia')[1]['total'], 25)
+        self.assertEqual(self.pagina('historial', q='%')[1]['total'], 0)
+        self.assertEqual(self.pagina('historial', q="' OR 1=1 --")[1]['total'], 0)
+        self.assertIn('No hay movimientos con esos filtros', self.pagina('historial', q='nada')[2])
+        self.assertEqual(self.pagina('accesos', q='mariana')[1]['total'], 15)
+
+    def test_filtros_de_accion_modulo_y_fechas(self):
+        self.assertEqual(self.pagina('historial', accion='ALTA')[1]['total'], 12)
+        self.assertEqual(self.pagina('historial', modulo='usuarios')[1]['total'], 5)
+        self.assertEqual(self.pagina('historial', accion='LOGIN')[1]['total'], 0)
+        hoy = date.today()
+        self.assertEqual(self.pagina('historial', desde=(hoy - timedelta(days=2)).isoformat())[1]['total'], 3)
+        self.assertEqual(self.pagina('historial', hasta=(hoy - timedelta(days=23)).isoformat())[1]['total'], 2)
+        self.assertEqual(self.pagina('historial', desde='no-es-fecha')[1]['total'], 25)
+        self.assertEqual(self.pagina('historial', hasta='9999-12-31')[1]['total'], 25)
+        self.assertEqual(self.pagina('accesos', accion='LOGOUT')[1]['total'], 5)
+        self.assertEqual(self.pagina('accesos', accion='ALTA')[1]['total'], 0)
+
+    def test_opciones_de_filtro_salen_de_la_bitacora(self):
+        html = self.get(TI, '/configuracion/').content.decode()
+        self.assertIn('<option value="cat_equipos">Equipos</option>', html)
+        self.assertIn('<option value="MODIFICA">Modifica</option>', html)
+        self.assertNotIn('<option value="LOGIN">Login</option>', html)
+
+    def test_solo_ti_puede_consultar(self):
+        self.assertEqual(self.get(USUARIO, '/configuracion/bitacora/historial/').status_code, 302)
+        self.assertEqual(Client().get('/configuracion/bitacora/accesos/', **HOST).status_code, 302)
+        self.assertEqual(self.get(TI, '/configuracion/bitacora/usuarios/').status_code, 404)

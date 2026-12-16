@@ -16,7 +16,7 @@ from django.contrib import messages
 from django.http import JsonResponse, HttpResponse, Http404
 from django.template.loader import render_to_string
 from django.urls import reverse
-from django.db import connection, transaction, IntegrityError
+from django.db import connection, transaction, IntegrityError, DatabaseError
 
 CLAVES_NIVEL = ('consultar', 'crear', 'modificar', 'eliminar', 'exportar', 'importar')
 NIVEL_MINIMO = {'consultar': 1, 'crear': 0, 'modificar': 0,
@@ -980,6 +980,22 @@ def _equipo_del_ticket(cursor, request, categoria, fk_equipo):
     return None, None, None
 
 
+@transaction.non_atomic_requests
+def salud(request):
+    """Lo consulta Caddy cada pocos segundos para decidir a qué instancia
+    manda las peticiones. Responde 503 mientras el despliegue la está
+    vaciando (marca con el PID de este proceso) o si no hay base de datos."""
+    from django.conf import settings
+    if (settings.DIR_DESPLIEGUE / f'drenar-{os.getpid()}').exists():
+        return HttpResponse('drenando', status=503, content_type='text/plain')
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute('SELECT 1')
+    except DatabaseError:
+        return HttpResponse('sin base de datos', status=503, content_type='text/plain')
+    return HttpResponse('ok', content_type='text/plain')
+
+
 @login_requerido
 def tickets_lista(request):
     tickets, stats = _tickets_y_stats(request)
@@ -1119,6 +1135,8 @@ def ticket_actualizar(request, id_ticket):
         if foto:
             foto_sets.append(f'foto{i}=%s')
             foto_vals.append(foto)
+        elif request.POST.get(f'quitar_foto{i}') == '1':
+            foto_sets.append(f'foto{i}=NULL')
     extra = (', ' + ', '.join(foto_sets)) if foto_sets else ''
     with connection.cursor() as cursor:
         fk_equipo, fk_nombre, error = _equipo_del_ticket(
@@ -4191,6 +4209,7 @@ def configuracion_vista(request):
         return render(request, 'configuracion/lista.html', {
             'lista_niveles': [], 'permisos': [], 'roles': [],
             'historial': [], 'accesos': [], 'manuales': [],
+            'historial_pag': {}, 'accesos_pag': {}, 'opciones_historial': {},
         })
     with connection.cursor() as cursor:
         cursor.execute("""
@@ -4223,37 +4242,114 @@ def configuracion_vista(request):
         roles = [{'id_rol':r[0],'descripcion':r[1],'estatus':r[2],
                   'id_permiso':r[3],'permiso_desc':r[4],'total_usuarios':r[5]}
                  for r in cursor.fetchall()]
-        cursor.execute("""
-            SELECT b.fecha, b.accion, b.tabla_afectada, b.registro_afectado, b.detalle,
-                   u.nombre, u.apellido_paterno, b.ip
-            FROM bitacora b
-            LEFT JOIN usuarios u ON u.id_usuario = b.fk_usuario
-            WHERE b.accion NOT IN ('LOGIN', 'LOGOUT')
-            ORDER BY b.fecha DESC
-            LIMIT 200
-        """)
-        historial = [{'fecha': r[0], 'accion': r[1], 'tabla': r[2], 'registro': r[3],
-                      'detalle': r[4] or '—', 'ip': r[7] or '—',
-                      'usuario': ' '.join(p for p in r[5:7] if p) or 'Sistema'}
-                     for r in cursor.fetchall()]
-        cursor.execute("""
-            SELECT b.fecha, b.accion, b.detalle, b.ip,
-                   u.nombre, u.apellido_paterno, b.fk_usuario
-            FROM bitacora b
-            LEFT JOIN usuarios u ON u.id_usuario = b.fk_usuario
-            WHERE b.accion IN ('LOGIN', 'LOGOUT')
-            ORDER BY b.fecha DESC
-            LIMIT 200
-        """)
-        accesos = [{'fecha': r[0], 'accion': r[1], 'detalle': r[2] or '—', 'ip': r[3] or '—',
-                    'usuario': ' '.join(p for p in r[4:6] if p) or (r[6] or 'Desconocido')}
-                   for r in cursor.fetchall()]
+        opciones_historial = _opciones_historial(cursor)
+    historial, historial_pag = _pagina_bitacora(request, accesos=False)
+    accesos, accesos_pag = _pagina_bitacora(request, accesos=True)
     ctx = {
         'lista_niveles': niveles, 'permisos': permisos, 'roles': roles,
-        'historial': historial, 'accesos': accesos,
+        'historial': historial, 'historial_pag': historial_pag,
+        'accesos': accesos, 'accesos_pag': accesos_pag,
+        'opciones_historial': opciones_historial,
         'manuales': _manuales_visibles(request),
     }
     return render(request, 'configuracion/lista.html', ctx)
+
+
+BITACORA_POR_PAGINA = 10
+ACCIONES_ACCESO = ('LOGIN', 'LOGOUT')
+NOMBRES_MODULO = {
+    'usuarios': 'Usuarios', 'cat_equipos': 'Equipos', 'ticket_usuario': 'Tickets',
+    'seguimiento_ticket': 'Seguimiento de tickets', 'cat_roles': 'Roles',
+    'cat_permisos': 'Permisos', 'cat_nivel': 'Niveles', 'cat_puestos': 'Puestos',
+    'manuales': 'Manuales', 'aceptacion_aviso': 'Aviso de confidencialidad',
+}
+
+
+def _opciones_historial(cursor):
+    """Acciones y módulos que de verdad existen en la bitácora, para los filtros."""
+    cursor.execute("SELECT DISTINCT accion FROM bitacora WHERE accion <> ALL(%s) ORDER BY accion",
+                   [list(ACCIONES_ACCESO)])
+    acciones = [(a, a.replace('_', ' ').capitalize()) for (a,) in cursor.fetchall()]
+    cursor.execute("""SELECT DISTINCT tabla_afectada FROM bitacora
+                      WHERE accion <> ALL(%s)""", [list(ACCIONES_ACCESO)])
+    modulos = sorted(((t, NOMBRES_MODULO.get(t, t)) for (t,) in cursor.fetchall()), key=lambda m: m[1])
+    return {'acciones': acciones, 'modulos': modulos}
+
+
+def _filtro_bitacora(request, accesos):
+    """WHERE y parámetros a partir de los filtros de la pantalla. Todo viaja
+    como parámetro: lo que se escriba en el buscador nunca se vuelve SQL."""
+    condiciones = ['b.accion = ANY(%s)' if accesos else 'b.accion <> ALL(%s)']
+    params = [list(ACCIONES_ACCESO)]
+    busqueda = request.GET.get('q', '').strip()[:100]
+    if busqueda:
+        patron = '%' + busqueda.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+        campos = ["concat_ws(' ', u.nombre, u.apellido_paterno, u.apellido_materno)", 'b.fk_usuario', 'b.ip']
+        if not accesos:
+            campos += ['b.detalle', 'b.registro_afectado']
+        condiciones.append('(' + ' OR '.join(f'{campo} ILIKE %s' for campo in campos) + ')')
+        params += [patron] * len(campos)
+    accion = request.GET.get('accion', '').strip()[:30]
+    if accion:
+        condiciones.append('b.accion = %s')
+        params.append(accion)
+    modulo = request.GET.get('modulo', '').strip()[:50]
+    if modulo and not accesos:
+        condiciones.append('b.tabla_afectada = %s')
+        params.append(modulo)
+    for campo, operador, dias in (('desde', '>=', 0), ('hasta', '<', 1)):
+        try:
+            limite = datetime.strptime(request.GET.get(campo, ''), '%Y-%m-%d') + timedelta(days=dias)
+        except (ValueError, OverflowError):
+            continue
+        condiciones.append(f'b.fecha {operador} %s')
+        params.append(limite)
+    return ' AND '.join(condiciones), params
+
+
+def _pagina_bitacora(request, accesos):
+    """Una página de la bitácora (10 filas) y los datos para paginar. Se
+    consulta en el servidor con los índices por fecha: así se puede revisar
+    toda la historia, no solo los últimos movimientos."""
+    where, params = _filtro_bitacora(request, accesos)
+    try:
+        pagina = max(1, int(request.GET.get('pagina', 1)))
+    except (TypeError, ValueError):
+        pagina = 1
+    desde_usuarios = 'FROM bitacora b LEFT JOIN usuarios u ON u.id_usuario = b.fk_usuario'
+    with connection.cursor() as cursor:
+        cursor.execute(f'SELECT COUNT(*) {desde_usuarios} WHERE {where}', params)
+        total = cursor.fetchone()[0]
+        paginas = max(1, -(-total // BITACORA_POR_PAGINA))
+        pagina = min(pagina, paginas)
+        cursor.execute(f"""
+            SELECT b.fecha, b.accion, b.tabla_afectada, b.registro_afectado, b.detalle,
+                   u.nombre, u.apellido_paterno, b.ip, b.fk_usuario
+            {desde_usuarios}
+            WHERE {where}
+            ORDER BY b.fecha DESC, b.id_bitacora DESC
+            LIMIT %s OFFSET %s
+        """, params + [BITACORA_POR_PAGINA, (pagina - 1) * BITACORA_POR_PAGINA])
+        sin_nombre = 'Desconocido' if accesos else 'Sistema'
+        filas = [{'fecha': r[0], 'accion': r[1], 'tabla': r[2], 'registro': r[3],
+                  'detalle': r[4] or '—', 'ip': r[7] or '—',
+                  'usuario': ' '.join(p for p in r[5:7] if p) or (r[8] if accesos and r[8] else sin_nombre)}
+                 for r in cursor.fetchall()]
+    filtrado = any(request.GET.get(campo) for campo in ('q', 'accion', 'modulo', 'desde', 'hasta'))
+    return filas, {'total': total, 'pagina': pagina, 'paginas': paginas, 'filtrado': filtrado}
+
+
+@login_requerido
+@rol_requerido('ti1')
+def configuracion_bitacora(request, tipo):
+    if tipo not in ('historial', 'accesos'):
+        raise Http404
+    if not _niveles_sesion(request).get('consultar'):
+        return JsonResponse({'error': 'No tienes permiso de consulta.'}, status=403)
+    filas, paginacion = _pagina_bitacora(request, accesos=(tipo == 'accesos'))
+    return _respuesta_filas(request, f'configuracion/_{tipo}.html',
+                            {tipo: filas, f'{tipo}_pag': paginacion}, paginacion)
+
 
 MANUALES = OrderedDict([
     ('usuario', {'titulo': 'Manual de Usuario', 'roles': None,

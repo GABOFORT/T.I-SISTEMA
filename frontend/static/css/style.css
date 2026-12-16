@@ -1375,6 +1375,7 @@ th[data-sort].sort-desc::after { border-top-color: var(--primary-text); opacity:
   background: var(--primary); border-color: var(--primary); color: #fff;
 }
 .pagination button:disabled { opacity: .4; cursor: not-allowed; }
+.pagination-estado { padding: 0 var(--space-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* ---- Estado vacío ---- */
 .empty-state {
@@ -1649,6 +1650,7 @@ input[readonly], textarea[readonly] {
 .ficha > .val-alert,
 .ficha > .m-section,
 .ficha > .info-readonly.full { grid-column: 1 / -1; }
+.modal-body > .ficha + .m-section { margin-top: var(--space-4); }
 input:disabled, select:disabled, textarea:disabled {
   opacity: .55;
   cursor: not-allowed;
